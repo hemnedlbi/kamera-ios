@@ -25,6 +25,7 @@
 		D2EB772148BD6A6AF3D91577 /* SwiftUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 4C093E25577151F1BDD9DA94 /* SwiftUI.framework */; };
 		E651A30DC95B7B4B9690FCB8 /* KameraActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 398D4E552C73F2C7DDB8CD99 /* KameraActivityAttributes.swift */; };
 		FA65DCCD15121323C7BF3DBA /* KameraLive.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7988D5740EE2005CF267CE3D /* KameraLive.swift */; };
+		7C1A2B3C4D5E6F7080901A2B /* KameraApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C1A2B3C4D5E6F7080901A2C /* KameraApp.swift */; };
 		C4A11E0A2FF0C0A100C0DE01 /* KameraCar.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4A11E0B2FF0C0A100C0DE01 /* KameraCar.swift */; };
 		FBC36D6BD6C4FF825DB4DF1D /* KameraActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 398D4E552C73F2C7DDB8CD99 /* KameraActivityAttributes.swift */; };
 /* End PBXBuildFile section */
@@ -74,6 +75,7 @@
 		C4A11E0B2FF0C0A100C0DE01 /* KameraCar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KameraCar.swift; sourceTree = "<group>"; };
 		C4A11E0C2FF0C0A100C0DE01 /* App.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = App.entitlements; sourceTree = "<group>"; };
 		7988D5740EE2005CF267CE3D /* KameraLive.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = KameraLive.swift; sourceTree = "<group>"; };
+		7C1A2B3C4D5E6F7080901A2C /* KameraApp.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = KameraApp.swift; sourceTree = "<group>"; };
 		9582B6822FE993A50072D4E8 /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneDelegate.swift; sourceTree = "<group>"; };
 		9582B6902FE993B00072D4E8 /* KameraGuard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KameraGuard.swift; sourceTree = "<group>"; };
 		958DCC722DB07C7200EA8C5F /* debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = debug.xcconfig; path = ../debug.xcconfig; sourceTree = SOURCE_ROOT; };
@@ -139,6 +141,7 @@
 				50B271D01FEDC1A000F3C39B /* public */,
 				7C1A2B3C4D5E6F7080901A1C /* Settings.bundle */,
 				7988D5740EE2005CF267CE3D /* KameraLive.swift */,
+				7C1A2B3C4D5E6F7080901A2C /* KameraApp.swift */,
 			);
 			path = App;
 			sourceTree = "<group>";
@@ -302,6 +305,7 @@
 				9582B6832FE993A70072D4E8 /* SceneDelegate.swift in Sources */,
 				9582B6912FE993B00072D4E8 /* KameraGuard.swift in Sources */,
 				FA65DCCD15121323C7BF3DBA /* KameraLive.swift in Sources */,
+				7C1A2B3C4D5E6F7080901A2B /* KameraApp.swift in Sources */,
 				C4A11E0A2FF0C0A100C0DE01 /* KameraCar.swift in Sources */,
 				FBC36D6BD6C4FF825DB4DF1D /* KameraActivityAttributes.swift in Sources */,
 			);

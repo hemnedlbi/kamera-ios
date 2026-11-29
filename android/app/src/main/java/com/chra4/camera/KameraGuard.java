@@ -164,6 +164,13 @@ public final class KameraGuard implements LocationListener {
                 if ("start".equals(cmd)) start(msg);
                 else if ("stop".equals(cmd)) stop();
                 else if ("settings".equals(cmd)) apply(msg);
+                else if ("voice".equals(cmd)) {
+                    String v = msg.optString("voice");
+                    if ("voice".equals(v) || "beep".equals(v)) voiceMode = v;
+                }
+                else if ("preview".equals(cmd)) preview(msg.optString("voice", voiceMode));
+                else if ("share".equals(cmd)) share();
+                else if ("rate".equals(cmd)) rate();
             } catch (Exception ignored) { }
         });
     }
@@ -477,6 +484,29 @@ public final class KameraGuard implements LocationListener {
             if (Build.VERSION.SDK_INT >= 26) v.vibrate(VibrationEffect.createWaveform(pattern, -1));
             else v.vibrate(pattern, -1);
         } catch (Exception ignored) { }
+    }
+
+    /** "Listen" in the settings: a sample alert in the chosen mode, even when sound is off. */
+    private void preview(String mode) {
+        String keep = voiceMode; boolean keepSound = soundOn;
+        voiceMode = mode; soundOn = true;
+        playSound(soundRes("warn", 60));
+        voiceMode = keep; soundOn = keepSound;
+    }
+
+    private void share() {
+        Intent send = new Intent(Intent.ACTION_SEND).setType("text/plain")
+                .putExtra(Intent.EXTRA_TEXT, "TCK – ئاگادارکردنەوەی کامێراکانی خێرایی هاتووچۆی کوردستان: https://play.google.com/store/apps/details?id=" + ctx.getPackageName());
+        Intent chooser = Intent.createChooser(send, "ناردنی TCK").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try { ctx.startActivity(chooser); } catch (Exception ignored) { }
+    }
+
+    private void rate() {
+        Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=" + ctx.getPackageName())).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try { ctx.startActivity(i); }
+        catch (Exception e) {
+            try { ctx.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=" + ctx.getPackageName())).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); } catch (Exception ignored) { }
+        }
     }
 
     /** Sound for an alert: the Kurdish sentence in voice mode (with the spoken speed limit when

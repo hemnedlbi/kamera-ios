@@ -31,7 +31,8 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     }
 
     func applicationDidBecomeActive(_ application: UIApplication) {
-        // Restart any tasks that were paused (or not yet started) while the application was inactive. If the application was previously in the background, optionally refresh the user interface.
+        // a newer TCK on the App Store? offer it (checked at most every 12 hours)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { KameraApp.checkForUpdate() }
     }
 
     func applicationWillTerminate(_ application: UIApplication) {

@@ -27,6 +27,14 @@ class KameraBridgeViewController: CAPBridgeViewController {
         guard let ucc = webView?.configuration.userContentController else { return }
         ucc.add(KameraMessageProxy(), name: "kameraGuard")
         ucc.addUserScript(WKUserScript(source: KameraGuard.hookJS, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+        // extra settings (alert voice, about/share/rate) — www/kg-ui.js, shared with Android
+        if let url = Bundle.main.url(forResource: "kg-ui", withExtension: "js", subdirectory: "public"),
+           let js = try? String(contentsOf: url, encoding: .utf8) {
+            let info = Bundle.main.infoDictionary
+            let ver = "\(info?["CFBundleShortVersionString"] as? String ?? "") (\(info?["CFBundleVersion"] as? String ?? ""))"
+            let prefix = "window.__kgApp={platform:'ios',version:'\(ver)'};\n"
+            ucc.addUserScript(WKUserScript(source: prefix + js, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+        }
     }
 }
 
@@ -39,6 +47,10 @@ final class KameraMessageProxy: NSObject, WKScriptMessageHandler {
             case "start": KameraGuard.shared.start(body)
             case "stop": KameraGuard.shared.stop()
             case "settings": KameraGuard.shared.apply(body)
+            case "voice": if let v = body["voice"] as? String, v == "voice" || v == "beep" { KameraGuard.shared.setVoiceMode(v) }
+            case "preview": KameraGuard.shared.preview(body["voice"] as? String)
+            case "share": KameraApp.share()
+            case "rate": KameraApp.rate()
             default: break
             }
         }
@@ -299,6 +311,13 @@ final class KameraGuard: NSObject, CLLocationManagerDelegate, AVAudioPlayerDeleg
 
     func setVoiceMode(_ v: String) {
         UserDefaults.standard.set(v, forKey: Self.kVoice)
+    }
+
+    /// "Listen" button in the settings: plays a sample alert in the chosen mode (even if sound is off).
+    func preview(_ v: String?) {
+        let mode = v ?? voiceMode
+        let name = mode == "voice" ? (Self.soundURL("v_warn_60") != nil ? "v_warn_60" : "v_warn") : "warn"
+        playSound(Self.soundURL(name) != nil ? name : "warn", force: true)
     }
 
     /// Name of the sound file for an alert: the Kurdish sentence when voice mode is on
@@ -603,8 +622,8 @@ final class KameraGuard: NSObject, CLLocationManagerDelegate, AVAudioPlayerDeleg
 
     /// Plays the alert through the speaker even when the silent switch is on, and lowers music meanwhile.
     @discardableResult
-    private func playSound(_ name: String) -> Bool {
-        guard soundOn, let url = Self.soundURL(name) else { return false }
+    private func playSound(_ name: String, force: Bool = false) -> Bool {
+        guard soundOn || force, let url = Self.soundURL(name) else { return false }
         do {
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.playback, mode: .default, options: [.duckOthers])
