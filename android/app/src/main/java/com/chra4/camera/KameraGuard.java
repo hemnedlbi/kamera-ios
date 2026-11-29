@@ -92,6 +92,8 @@ public final class KameraGuard implements LocationListener {
     private double margin = 5;
     private boolean soundOn = true;
     private boolean vibrateOn = true;
+    // "voice" = Kurdish spoken alerts (res/raw/v_*.wav), "beep" = the old tones
+    private String voiceMode = "voice";
 
     // per-drive state
     private double prevLat, prevLon; private long prevT; private boolean hasPrev = false;
@@ -191,6 +193,8 @@ public final class KameraGuard implements LocationListener {
             double v = s.optDouble("alertDist", Double.NaN); if (!Double.isNaN(v) && v > 0) alertDist = v;
             v = s.optDouble("margin", Double.NaN); if (!Double.isNaN(v) && v >= 0) margin = v;
             if (s.has("sound")) soundOn = s.optBoolean("sound", true);
+            String vm = s.optString("voice", "");
+            if ("voice".equals(vm) || "beep".equals(vm)) voiceMode = vm;
             if (s.has("vibrate")) vibrateOn = s.optBoolean("vibrate", true);
             prefs(ctx).edit().putString(K_SETTINGS, s.toString()).apply();
         }
@@ -400,14 +404,14 @@ public final class KameraGuard implements LocationListener {
             rec.stage = 1;
             if (over) {
                 rec.urgentSent = true; lastUrgentSound = System.currentTimeMillis();
-                notify("⚠️ خێراییت کەم بکەرەوە!", "کامێرا " + fmtDist(d) + " لە پێشەوە" + limitText, R.raw.urgent);
+                notify("⚠️ خێراییت کەم بکەرەوە!", "کامێرا " + fmtDist(d) + " لە پێشەوە" + limitText, soundRes("urgent", null));
             } else {
-                notify("📷 کامێرا لە پێشەوەیە", fmtDist(d) + limitText, R.raw.warn);
+                notify("📷 کامێرا لە پێشەوەیە", fmtDist(d) + limitText, soundRes("warn", c.speed));
             }
         } else if (over) {
             if (!rec.urgentSent) {
                 rec.urgentSent = true; lastUrgentSound = System.currentTimeMillis();
-                notify("⚠️ خێراییت کەم بکەرەوە!", "کامێرا " + fmtDist(d) + " لە پێشەوە" + limitText, R.raw.urgent);
+                notify("⚠️ خێراییت کەم بکەرەوە!", "کامێرا " + fmtDist(d) + " لە پێشەوە" + limitText, soundRes("urgent", null));
             } else if (System.currentTimeMillis() - lastUrgentSound > 6000) {
                 lastUrgentSound = System.currentTimeMillis();
                 if (!visible) playSound(R.raw.urgent); // keep reminding while still too fast
@@ -423,7 +427,7 @@ public final class KameraGuard implements LocationListener {
         double avg = z.dist / secs * 3.6;
         if (avg > z.limit + margin && System.currentTimeMillis() - z.warnedAt > 20000) {
             z.warnedAt = System.currentTimeMillis();
-            notify("⚠️ تێکڕای خێراییت زیاترە", "تێکڕا " + Math.round(avg) + " — سنوور " + z.limit + " km/h", R.raw.avg);
+            notify("⚠️ تێکڕای خێراییت زیاترە", "تێکڕا " + Math.round(avg) + " — سنوور " + z.limit + " km/h", soundRes("avg", null));
         }
     }
 
@@ -449,7 +453,7 @@ public final class KameraGuard implements LocationListener {
         PendingIntent pi = PendingIntent.getActivity(ctx, 0, open, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         NotificationCompat.Builder b = new NotificationCompat.Builder(ctx, CHANNEL)
                 .setSmallIcon(R.drawable.ic_stat_kamera)
-                .setColor(sound == R.raw.warn ? 0xFF16A34A : 0xFFDC2626)
+                .setColor(title.startsWith("📷") ? 0xFF16A34A : 0xFFDC2626)
                 .setContentTitle(title)
                 .setContentText(body)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
@@ -473,6 +477,20 @@ public final class KameraGuard implements LocationListener {
             if (Build.VERSION.SDK_INT >= 26) v.vibrate(VibrationEffect.createWaveform(pattern, -1));
             else v.vibrate(pattern, -1);
         } catch (Exception ignored) { }
+    }
+
+    /** Sound for an alert: the Kurdish sentence in voice mode (with the spoken speed limit when
+     *  there is a recording for it), otherwise the tone. Missing recordings fall back to the tone. */
+    private int soundRes(String kind, Integer limit) {
+        int tone = "urgent".equals(kind) ? R.raw.urgent : "avg".equals(kind) ? R.raw.avg : R.raw.warn;
+        if (!"voice".equals(voiceMode)) return tone;
+        String pkg = ctx.getPackageName();
+        if ("warn".equals(kind) && limit != null) {
+            int id = ctx.getResources().getIdentifier("v_warn_" + limit, "raw", pkg);
+            if (id != 0) return id;
+        }
+        int id = ctx.getResources().getIdentifier("v_" + kind, "raw", pkg);
+        return id != 0 ? id : tone;
     }
 
     /** Plays the alert as navigation guidance: loud, and music is lowered meanwhile. */

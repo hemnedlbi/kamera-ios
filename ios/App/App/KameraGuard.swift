@@ -81,7 +81,16 @@ final class KameraGuard: NSObject, CLLocationManagerDelegate, AVAudioPlayerDeleg
 
     // relaunch by iOS after the app was closed or the phone restarted
     private static let kEnabled = "kg.enabled", kSettings = "kg.settings", kUserCams = "kg.userCams"
-    private static let idleSleep: TimeInterval = 10 * 60
+    /// Smart GPS: while the app is not on screen and the car has stood still this long, precise GPS
+    /// is switched off (no blue location pill, no battery drain). A 150 m geofence around the parked
+    /// spot plus significant-change monitoring switch it back on as soon as the car moves again.
+    private static let idleSleep: TimeInterval = 4 * 60
+    private static let wakeRegionId = "kg.parked"
+    private static let wakeRadius: CLLocationDistance = 150
+    private var lastFix: CLLocation?
+    // voice alerts: "voice" = Kurdish spoken sentences, "beep" = the old tones.
+    // Chosen in the page settings or in iPhone Settings → TCK (Settings.bundle, same key).
+    private var voiceMode: String { UserDefaults.standard.string(forKey: Self.kVoice) ?? "voice" }
     private var resumedInBackground = false   // started by iOS, not by the page
     private var sleeping = false              // GPS paused while parked; wakes on the next significant change
     private var lastMoving = Date()
@@ -102,7 +111,11 @@ final class KameraGuard: NSObject, CLLocationManagerDelegate, AVAudioPlayerDeleg
         installNotificationSounds()
         NotificationCenter.default.addObserver(self, selector: #selector(appDidBecomeActive),
                                                name: UIApplication.didBecomeActiveNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(appDidEnterBackground),
+                                               name: UIApplication.didEnterBackgroundNotification, object: nil)
     }
+
+    private static let kVoice = "kg.voice"
 
     // MARK: commands from the page
 
@@ -120,8 +133,10 @@ final class KameraGuard: NSObject, CLLocationManagerDelegate, AVAudioPlayerDeleg
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .carPlay]) { _, _ in }
         refreshCams()
         beginBackgroundSession()
+        askAlwaysIfNeeded()
         startLocationIfAllowed()
         startSignificantChanges()
+        startIdleTimer()
         KameraLive.start()   // lock screen + Dynamic Island (only possible while the app is on screen)
         KameraCar.refreshEnabled()
     }
@@ -133,6 +148,8 @@ final class KameraGuard: NSObject, CLLocationManagerDelegate, AVAudioPlayerDeleg
         UserDefaults.standard.set(false, forKey: Self.kEnabled)
         lm.stopUpdatingLocation()
         lm.stopMonitoringSignificantLocationChanges()
+        stopWakeRegion()
+        stopIdleTimer()
         endBackgroundSession()
         KameraLive.end()
         resetDrive()
@@ -145,6 +162,7 @@ final class KameraGuard: NSObject, CLLocationManagerDelegate, AVAudioPlayerDeleg
             if let v = (s["alertDist"] as? NSNumber)?.doubleValue, v > 0 { alertDist = v }
             if let v = (s["margin"] as? NSNumber)?.doubleValue, v >= 0 { margin = v }
             if let v = s["sound"] as? Bool { soundOn = v }
+            if let v = s["voice"] as? String, v == "voice" || v == "beep" { setVoiceMode(v) }
             if let d = try? JSONSerialization.data(withJSONObject: s) { UserDefaults.standard.set(d, forKey: Self.kSettings) }
         }
         if let u = msg["userCams"] as? [[String: Any]] {
@@ -169,10 +187,12 @@ final class KameraGuard: NSObject, CLLocationManagerDelegate, AVAudioPlayerDeleg
         resumedInBackground = true
         sleeping = false
         lastMoving = Date()
+        stopWakeRegion()
         beginBackgroundSession()
         refreshCams()
         startLocationIfAllowed()
         startSignificantChanges()
+        startIdleTimer()
         UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: "kg.lastRelaunch")
         KameraCar.refreshEnabled()
         // TestFlight builds only: say when iOS really relaunched the app in the background
@@ -200,6 +220,8 @@ final class KameraGuard: NSObject, CLLocationManagerDelegate, AVAudioPlayerDeleg
     /// (its auto-start sends "start"), so the page and the alerts never disagree.
     /// Alerts stay "on" (kEnabled) until the person presses Stop in the page.
     @objc private func appDidBecomeActive() {
+        // GPS was asleep while parked and the person opened the app: wake it at once
+        if running && sleeping { wake() }
         // started from the car: keep alerts running when the phone app is opened
         guard resumedInBackground, !startedFromCar else { return }
         running = false
@@ -207,6 +229,92 @@ final class KameraGuard: NSObject, CLLocationManagerDelegate, AVAudioPlayerDeleg
         sleeping = false
         lm.stopUpdatingLocation()
         resetDrive()
+    }
+
+    /// Leaving the app: the parking timer starts from now, so GPS only sleeps after
+    /// `idleSleep` of standing still in the background.
+    @objc private func appDidEnterBackground() {
+        if kmh < 10 { lastMoving = Date() }
+    }
+
+    // MARK: smart GPS (sleep while parked, wake when the car moves)
+
+    /// When the car stands still the GPS sends no new positions (distance filter), so the
+    /// parking check also runs on a timer; it keeps firing because active location updates
+    /// keep the app running in the background.
+    private var idleTimer: Timer?
+
+    private func startIdleTimer() {
+        idleTimer?.invalidate()
+        idleTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
+            guard let self, self.running, !self.sleeping else { return }
+            if UIApplication.shared.applicationState == .active { self.lastMoving = Date(); return }
+            if let f = self.lastFix, Date().timeIntervalSince(f.timestamp) > 60 { self.kmh = 0 }
+            if self.kmh < 10 && Date().timeIntervalSince(self.lastMoving) > Self.idleSleep { self.sleepGPS() }
+        }
+    }
+
+    private func stopIdleTimer() { idleTimer?.invalidate(); idleTimer = nil }
+
+    private func sleepGPS() {
+        guard running, !sleeping else { return }
+        sleeping = true
+        lm.stopUpdatingLocation()
+        startWakeRegion()
+        startSignificantChanges()
+        KameraLive.update(dist: nil, limit: nil, kmh: 0, over: false, zoneAvg: 0, zoneLimit: 0, armAt: Int(armAt))
+    }
+
+    private func wake() {
+        guard running else { return }
+        sleeping = false
+        lastMoving = Date()
+        stopWakeRegion()
+        resetDrive()
+        startLocationIfAllowed()
+    }
+
+    private func startWakeRegion() {
+        guard let here = lastFix?.coordinate ?? lm.location?.coordinate,
+              CLLocationManager.isMonitoringAvailable(for: CLCircularRegion.self),
+              lm.authorizationStatus == .authorizedAlways else { return }
+        stopWakeRegion()
+        let r = CLCircularRegion(center: here, radius: Self.wakeRadius, identifier: Self.wakeRegionId)
+        r.notifyOnExit = true
+        r.notifyOnEntry = false
+        lm.startMonitoring(for: r)
+    }
+
+    private func stopWakeRegion() {
+        for r in lm.monitoredRegions where r.identifier == Self.wakeRegionId { lm.stopMonitoring(for: r) }
+    }
+
+    func locationManager(_ manager: CLLocationManager, didExitRegion region: CLRegion) {
+        guard region.identifier == Self.wakeRegionId else { return }
+        if !running { resumeIfEnabled() }       // iOS relaunched the app for the geofence
+        if sleeping { wake() }
+    }
+
+    // MARK: voice alerts
+
+    func setVoiceMode(_ v: String) {
+        UserDefaults.standard.set(v, forKey: Self.kVoice)
+    }
+
+    /// Name of the sound file for an alert: the Kurdish sentence when voice mode is on
+    /// (with the speed limit spoken when there is a recording for it), otherwise the tone.
+    private func soundName(_ kind: String, limit: Int? = nil) -> String {
+        guard voiceMode == "voice" else { return kind }
+        var candidates: [String] = []
+        if kind == "warn", let l = limit { candidates.append("v_warn_\(l)") }
+        candidates.append("v_" + kind)
+        for c in candidates where Self.soundURL(c) != nil { return c }
+        return kind
+    }
+
+    private static func soundURL(_ name: String) -> URL? {
+        Bundle.main.url(forResource: name, withExtension: "wav", subdirectory: "public")
+            ?? Bundle.main.url(forResource: name, withExtension: "wav", subdirectory: "public/voice")
     }
 
     /// True while camera alerts are on (the person has not pressed Stop).
@@ -259,7 +367,23 @@ final class KameraGuard: NSObject, CLLocationManagerDelegate, AVAudioPlayerDeleg
         if st == .authorizedAlways || st == .authorizedWhenInUse { lm.startUpdatingLocation() }
     }
 
-    func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) { startLocationIfAllowed() }
+    func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        askAlwaysIfNeeded()
+        startLocationIfAllowed()
+    }
+
+    /// Background alerts, the parked-car geofence and relaunch after a restart all need
+    /// "Always". The page's own location watcher now only asks for "While Using", so ask here.
+    private func askAlwaysIfNeeded() {
+        guard running else { return }
+        let st = lm.authorizationStatus
+        if st == .notDetermined {
+            lm.requestAlwaysAuthorization()
+        } else if st == .authorizedWhenInUse && !UserDefaults.standard.bool(forKey: "kg.askedAlways") {
+            UserDefaults.standard.set(true, forKey: "kg.askedAlways")
+            lm.requestAlwaysAuthorization()
+        }
+    }
 
     // MARK: camera list (downloaded and cached so it also works with weak signal)
 
@@ -334,20 +458,19 @@ final class KameraGuard: NSObject, CLLocationManagerDelegate, AVAudioPlayerDeleg
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         guard running else { return }
         if sleeping {
-            // a significant change while parked: the car is moving again
-            sleeping = false
-            lastMoving = Date()
-            resetDrive()
-            startLocationIfAllowed()
+            // a significant change while parked: wake only if we really moved away from the parked spot
+            if let p = lastFix, let n = locations.last, n.distance(from: p) < Self.wakeRadius,
+               UIApplication.shared.applicationState != .active { return }
+            wake()
         }
-        for loc in locations where loc.horizontalAccuracy >= 0 && loc.horizontalAccuracy < 100 { onPosition(loc) }
-        // after a background relaunch, pause precise GPS while parked to save battery
-        if resumedInBackground && !sleeping {
-            if kmh >= 10 { lastMoving = Date() }
-            else if Date().timeIntervalSince(lastMoving) > Self.idleSleep {
-                sleeping = true
-                lm.stopUpdatingLocation()
-            }
+        for loc in locations where loc.horizontalAccuracy >= 0 && loc.horizontalAccuracy < 100 {
+            lastFix = loc
+            onPosition(loc)
+        }
+        // smart GPS: while the app is not on screen, pause precise GPS when parked to save battery
+        if !sleeping {
+            if kmh >= 10 || UIApplication.shared.applicationState == .active { lastMoving = Date() }
+            else if Date().timeIntervalSince(lastMoving) > Self.idleSleep { sleepGPS() }
         }
     }
 
@@ -423,14 +546,14 @@ final class KameraGuard: NSObject, CLLocationManagerDelegate, AVAudioPlayerDeleg
             rec.stage = 1
             if over {
                 rec.urgentSent = true; lastUrgentSound = Date()
-                notify("⚠️ خێراییت کەم بکەرەوە!", "کامێرا \(Self.fmtDist(d)) لە پێشەوە\(limitText)", sound: "urgent")
+                notify("⚠️ خێراییت کەم بکەرەوە!", "کامێرا \(Self.fmtDist(d)) لە پێشەوە\(limitText)", sound: soundName("urgent"))
             } else {
-                notify("📷 کامێرا لە پێشەوەیە", Self.fmtDist(d) + limitText, sound: "warn")
+                notify("📷 کامێرا لە پێشەوەیە", Self.fmtDist(d) + limitText, sound: soundName("warn", limit: c.speed))
             }
         } else if over {
             if !rec.urgentSent {
                 rec.urgentSent = true; lastUrgentSound = Date()
-                notify("⚠️ خێراییت کەم بکەرەوە!", "کامێرا \(Self.fmtDist(d)) لە پێشەوە\(limitText)", sound: "urgent")
+                notify("⚠️ خێراییت کەم بکەرەوە!", "کامێرا \(Self.fmtDist(d)) لە پێشەوە\(limitText)", sound: soundName("urgent"))
             } else if Date().timeIntervalSince(lastUrgentSound) > 6 {
                 lastUrgentSound = Date(); _ = playSound("urgent")   // keep reminding while still too fast
             }
@@ -460,7 +583,7 @@ final class KameraGuard: NSObject, CLLocationManagerDelegate, AVAudioPlayerDeleg
         let avg = z.dist / secs * 3.6
         if avg > Double(z.limit) + margin && Date().timeIntervalSince(z.warnedAt) > 20 {
             z.warnedAt = Date()
-            notify("⚠️ تێکڕای خێراییت زیاترە", "تێکڕا \(Int(avg.rounded())) — سنوور \(z.limit) km/h", sound: "avg")
+            notify("⚠️ تێکڕای خێراییت زیاترە", "تێکڕا \(Int(avg.rounded())) — سنوور \(z.limit) km/h", sound: soundName("avg"))
         }
     }
 
@@ -481,7 +604,7 @@ final class KameraGuard: NSObject, CLLocationManagerDelegate, AVAudioPlayerDeleg
     /// Plays the alert through the speaker even when the silent switch is on, and lowers music meanwhile.
     @discardableResult
     private func playSound(_ name: String) -> Bool {
-        guard soundOn, let url = Bundle.main.url(forResource: name, withExtension: "wav", subdirectory: "public") else { return false }
+        guard soundOn, let url = Self.soundURL(name) else { return false }
         do {
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.playback, mode: .default, options: [.duckOthers])
@@ -508,8 +631,9 @@ final class KameraGuard: NSObject, CLLocationManagerDelegate, AVAudioPlayerDeleg
         guard let lib = fm.urls(for: .libraryDirectory, in: .userDomainMask).first else { return }
         let dir = lib.appendingPathComponent("Sounds")
         try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
-        for n in ["warn", "urgent", "avg"] {
-            guard let src = Bundle.main.url(forResource: n, withExtension: "wav", subdirectory: "public") else { continue }
+        let voice = ["warn", "urgent", "avg"].map { "v_" + $0 } + [30, 40, 50, 60, 70, 80, 90, 100, 110, 120].map { "v_warn_\($0)" }
+        for n in ["warn", "urgent", "avg"] + voice {
+            guard let src = Self.soundURL(n) else { continue }
             let dst = dir.appendingPathComponent(n + ".wav")
             try? fm.removeItem(at: dst)
             try? fm.copyItem(at: src, to: dst)
@@ -542,9 +666,19 @@ final class KameraGuard: NSObject, CLLocationManagerDelegate, AVAudioPlayerDeleg
           if (p === 'BackgroundGeolocation' && m === 'removeWatcher') post({ cmd: 'stop' });
           return np.apply(C, arguments);
         };
-        C.nativeCallback = function (p, m) {
-          if (p === 'BackgroundGeolocation' && m === 'addWatcher') post(state('start'));
-          return nc.apply(C, arguments);
+        C.nativeCallback = function (p, m, o) {
+          var a = Array.prototype.slice.call(arguments);
+          if (p === 'BackgroundGeolocation' && m === 'addWatcher') {
+            post(state('start'));
+            // Background work is done natively by KameraGuard (with smart GPS sleep). The page's
+            // watcher only feeds the map while it is on screen, so it must not keep GPS on in the
+            // background (that kept the blue location pill on for ever).
+            if (o && typeof o === 'object' && o.backgroundMessage != null) {
+              var c = {}; for (var k in o) if (k !== 'backgroundMessage' && k !== 'backgroundTitle') c[k] = o[k];
+              a[2] = c;
+            }
+          }
+          return nc.apply(C, a);
         };
         return true;
       }

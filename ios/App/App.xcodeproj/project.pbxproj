@@ -16,6 +16,7 @@
 		504EC30F1FED79650016851F /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 504EC30E1FED79650016851F /* Assets.xcassets */; };
 		504EC3121FED79650016851F /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 504EC3101FED79650016851F /* LaunchScreen.storyboard */; };
 		50B271D11FEDC1A000F3C39B /* public in Resources */ = {isa = PBXBuildFile; fileRef = 50B271D01FEDC1A000F3C39B /* public */; };
+		7C1A2B3C4D5E6F7080901A1B /* Settings.bundle in Resources */ = {isa = PBXBuildFile; fileRef = 7C1A2B3C4D5E6F7080901A1C /* Settings.bundle */; };
 		7C19BB9049E351C658BE5DB1 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 0B8AEB12188200F40D6E29F9 /* Foundation.framework */; };
 		8D8A5B84293B6453FF90562F /* KameraWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 26FBFD8B28F41A3F8464B45B /* KameraWidget.swift */; };
 		9582B6832FE993A70072D4E8 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9582B6822FE993A50072D4E8 /* SceneDelegate.swift */; };
@@ -69,6 +70,7 @@
 		504EC3111FED79650016851F /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; name = Base; path = Base.lproj/LaunchScreen.storyboard; sourceTree = "<group>"; };
 		504EC3131FED79650016851F /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		50B271D01FEDC1A000F3C39B /* public */ = {isa = PBXFileReference; lastKnownFileType = folder; path = public; sourceTree = "<group>"; };
+		7C1A2B3C4D5E6F7080901A1C /* Settings.bundle */ = {isa = PBXFileReference; lastKnownFileType = "wrapper.plug-in"; path = Settings.bundle; sourceTree = "<group>"; };
 		C4A11E0B2FF0C0A100C0DE01 /* KameraCar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KameraCar.swift; sourceTree = "<group>"; };
 		C4A11E0C2FF0C0A100C0DE01 /* App.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = App.entitlements; sourceTree = "<group>"; };
 		7988D5740EE2005CF267CE3D /* KameraLive.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = KameraLive.swift; sourceTree = "<group>"; };
@@ -135,6 +137,7 @@
 				504EC3131FED79650016851F /* Info.plist */,
 				2FAD9762203C412B000D30F8 /* config.xml */,
 				50B271D01FEDC1A000F3C39B /* public */,
+				7C1A2B3C4D5E6F7080901A1C /* Settings.bundle */,
 				7988D5740EE2005CF267CE3D /* KameraLive.swift */,
 			);
 			path = App;
@@ -271,6 +274,7 @@
 			files = (
 				504EC3121FED79650016851F /* LaunchScreen.storyboard in Resources */,
 				50B271D11FEDC1A000F3C39B /* public in Resources */,
+				7C1A2B3C4D5E6F7080901A1B /* Settings.bundle in Resources */,
 				504EC30F1FED79650016851F /* Assets.xcassets in Resources */,
 				50379B232058CBB4000EE86E /* capacitor.config.json in Resources */,
 				504EC30D1FED79650016851F /* Main.storyboard in Resources */,
