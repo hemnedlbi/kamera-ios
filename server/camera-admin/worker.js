@@ -7,9 +7,12 @@
    GET  /admin/cameras          map editor: move (drag), delete / restore, speed, add, mark checked
    GET  /api/admin/cameras      all cameras for the editor (admin only)
    POST /api/admin/cameras      { action, id, ... } changes (admin only)
+   GET  /admin                  the Pages site's reports page, with a "🗺 هەموو کامێراکان" button added
+                                that opens /admin/cameras (same tab, so no second login)
    *    /api/admin/reports*     passed to the Pages site, but a copy of every report it
-                                deletes is kept first (table "deleted_reports"), so a
+   POST /api/admin/review       deletes is kept first (table "deleted_reports"), so a
                                 deleted camera can be brought back in the editor
+                                (/admin's own "سڕینەوە" button calls /api/admin/review)
 
  The admin password is the same one as /admin: it is checked by asking the Pages site
  (camera-4chra.pages.dev/api/admin/reports) with the same x-admin-pin header, so no
@@ -27,6 +30,7 @@ export default {
     try {
       if (url.pathname === '/cameras.json' && req.method === 'GET') return camerasJson(env);
       if (url.pathname === '/admin/cameras' || url.pathname === '/admin/cameras/') return html(EDITOR);
+      if ((url.pathname === '/admin' || url.pathname === '/admin/') && req.method === 'GET') return adminPage(req, url);
       if (url.pathname === '/api/admin/cameras') {
         if (!(await isAdmin(req))) return json({ error: 'auth' }, 401);
         await ensureTable(env);
@@ -34,7 +38,8 @@ export default {
         if (req.method === 'POST') return json(await change(env, await req.json()));
       }
       // the /admin page deletes reports for good: keep a copy of each one first
-      if (url.pathname.startsWith('/api/admin/reports') && req.method !== 'GET' && req.method !== 'HEAD')
+      if ((url.pathname.startsWith('/api/admin/reports') || url.pathname === '/api/admin/review')
+          && req.method !== 'GET' && req.method !== 'HEAD')
         return keepDeletedReports(req, env, url);
       // anything else (style.css, icons, the rest of the site): the Pages site as before
       return fetch(new Request(PAGES + url.pathname + url.search, req));
@@ -110,13 +115,34 @@ async function camerasJson(env) {
   }
 }
 
+/// The /admin reports page from the Pages site, with a button to the camera editor next to
+/// its tabs. Both pages keep the password in sessionStorage "kc_admin", so the editor opens
+/// without asking again. If anything is unexpected, the page is passed on unchanged.
+const EDITOR_LINK = '<a class="btn" href="/admin/cameras" style="text-decoration:none;background:#2563eb;border-color:#2563eb">🗺 هەموو کامێراکان · دەستکاری و سڕینەوە</a>';
+async function adminPage(req, url) {
+  const h = new Headers(req.headers);
+  h.delete('if-none-match'); h.delete('if-modified-since'); // always get the full page, never a 304 of the old copy
+  const res = await fetch(PAGES + url.pathname + url.search, { headers: h, redirect: 'manual' });
+  if (res.status !== 200 || !(res.headers.get('content-type') || '').includes('text/html')) return res;
+  const out = new HTMLRewriter()
+    .on('#btnOut', { element(e) { e.before(EDITOR_LINK, { html: true }); } })
+    .transform(res);
+  const r = new Response(out.body, out);
+  r.headers.delete('etag');
+  r.headers.set('cache-control', 'no-store');
+  return r;
+}
+
 /// Forward a change from the /admin page to the Pages site, and save every report row
 /// that disappears because of it, so it can be restored later.
 async function keepDeletedReports(req, env, url) {
-  await ensureTable(env);
-  const { results: before } = await env.DB.prepare('SELECT * FROM reports').all();
+  let before = null;
+  try {
+    await ensureTable(env);
+    before = (await env.DB.prepare('SELECT * FROM reports').all()).results;
+  } catch (e) { /* never block the admin page */ }
   const res = await fetch(new Request(PAGES + url.pathname + url.search, req));
-  if (res.ok) {
+  if (res.ok && before) {
     try {
       const { results: after } = await env.DB.prepare('SELECT id FROM reports').all();
       const still = new Set(after.map(r => r.id));
@@ -292,7 +318,7 @@ const EDITOR = String.raw`<!doctype html>
   <button class="btn" id="btnMe">📍 شوێنی من</button>
   <button class="btn" id="btnSat">🛰 مانگی دەستکرد</button>
   <button class="btn" id="btnOff">سڕاوەکان</button>
-  <a class="btn" href="/admin" style="text-decoration:none">ڕاپۆرتەکان</a>
+  <a class="btn" href="/admin" style="text-decoration:none">↩ ڕاپۆرتەکان</a>
   <div class="legend"><i style="background:#2563eb"></i>OpenStreetMap<i style="background:#16a34a"></i>هی تۆ<i style="background:#f59e0b"></i>بەکارهێنەران<i style="background:#6b7280"></i>سڕاوە · چوارچێوەی پچڕپچڕ = هێشتا نەپشکنراوە <span style="direction:ltr;display:inline-block;margin-inline-start:10px">Design &amp; Development Hemn A.Muhammad</span></div>
 </div>
 <div id="emap"></div>
