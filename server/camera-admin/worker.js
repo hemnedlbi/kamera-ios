@@ -115,17 +115,45 @@ async function camerasJson(env) {
   }
 }
 
-/// The /admin reports page from the Pages site, with a button to the camera editor next to
-/// its tabs. Both pages keep the password in sessionStorage "kc_admin", so the editor opens
-/// without asking again. If anything is unexpected, the page is passed on unchanged.
-const EDITOR_LINK = '<a class="btn" href="/admin/cameras" style="text-decoration:none;background:#2563eb;border-color:#2563eb">🗺 هەموو کامێراکان · دەستکاری و سڕینەوە</a>';
+/// The admin menu shared by /admin and /admin/cameras: two halves, the open page in blue.
+const NAV_CSS = `
+  .anav{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:4px;background:var(--card);border:1px solid var(--line);border-radius:14px}
+  .anav a{display:flex;align-items:center;justify-content:center;gap:6px;padding:10px 6px;border-radius:10px;
+          color:var(--muted);font-weight:700;font-size:15px;text-decoration:none;white-space:nowrap}
+  .anav a.on{background:var(--blue);color:#fff}
+  .anav .n{font-size:12px;background:rgba(255,255,255,.22);border-radius:20px;padding:1px 7px}
+  .anav .n:empty{display:none}`;
+
+/// The /admin reports page from the Pages site, restyled for phones, with the shared menu
+/// at the top of the panel and "چوونەدەرەوە" moved to the bottom. Both pages keep the
+/// password in sessionStorage "kc_admin", so the camera map opens without asking again.
+/// If anything is unexpected, the page is passed on unchanged.
+const ADMIN_CSS = NAV_CSS + `
+  .wrap{padding-top:max(14px,env(safe-area-inset-top))}
+  h1{font-size:19px;margin:4px 0 12px}
+  .anav{margin-bottom:12px}
+  .tabs{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-bottom:10px}
+  .tabs .btn{padding:9px 4px;font-size:14px;white-space:nowrap;border-radius:12px}
+  #amap{height:230px}
+  .card{border-radius:16px;padding:14px}
+  .item{gap:8px}
+  .item .meta{flex:1 1 100%;min-width:0}
+  .item select{flex:0 0 auto;padding:9px 6px}
+  .item .btn{flex:1 1 0;min-width:0;padding:10px 6px;font-size:14px;border-radius:12px}
+  #btnOut{display:block;margin:18px auto 0;background:transparent;color:var(--muted);font-size:14px;font-weight:600}`;
+const ADMIN_NAV = '<nav class="anav"><a href="/admin" class="on">📋 ڕاپۆرتەکان</a><a href="/admin/cameras">🗺 کامێراکان</a></nav>';
 async function adminPage(req, url) {
   const h = new Headers(req.headers);
   h.delete('if-none-match'); h.delete('if-modified-since'); // always get the full page, never a 304 of the old copy
   const res = await fetch(PAGES + url.pathname + url.search, { headers: h, redirect: 'manual' });
   if (res.status !== 200 || !(res.headers.get('content-type') || '').includes('text/html')) return res;
   const out = new HTMLRewriter()
-    .on('#btnOut', { element(e) { e.before(EDITOR_LINK, { html: true }); } })
+    .on('head', { element(e) { e.append('<style>' + ADMIN_CSS + '</style>', { html: true }); } })
+    .on('#btnOut', { element(e) { e.remove(); } })
+    .on('#panel', { element(e) {
+      e.prepend(ADMIN_NAV, { html: true });
+      e.append('<button class="btn" id="btnOut">چوونەدەرەوە</button>', { html: true });
+    } })
     .transform(res);
   const r = new Response(out.body, out);
   r.headers.delete('etag');
@@ -275,9 +303,25 @@ const EDITOR = String.raw`<!doctype html>
 <link rel="stylesheet" href="/style.css?v=5">
 <style>
   html,body{height:100%;margin:0;overflow:hidden}
-  #top{position:fixed;inset:0 0 auto 0;z-index:1000;display:flex;gap:8px;align-items:center;flex-wrap:wrap;
-       padding:10px 12px;padding-top:max(10px,env(safe-area-inset-top));background:var(--navy2);border-bottom:1px solid var(--line)}
-  #top h1{font-size:17px;margin:0 0 0 auto}
+  #top{position:fixed;inset:0 0 auto 0;z-index:1000;display:flex;flex-direction:column;gap:8px;
+       padding:10px 12px;padding-top:max(10px,env(safe-area-inset-top));background:var(--glass-strong);
+       backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-bottom:1px solid var(--line);box-shadow:var(--shadow)}
+  #top[hidden],#legend[hidden]{display:none}
+  #top>*{width:100%;max-width:640px;margin:0 auto}
+  ${NAV_CSS}
+  .tools{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+  .tool{display:flex;flex-direction:column;align-items:center;gap:4px;padding:8px 2px 7px;border-radius:12px;
+        border:1px solid var(--line);background:var(--card);color:var(--text);cursor:pointer;font-weight:700}
+  .tool b{font-size:18px;line-height:1.1}
+  .tool span{font-size:12px;white-space:nowrap}
+  .tool.add{background:var(--green);border-color:var(--green);color:#fff}
+  .tool.on{background:var(--blue);border-color:var(--blue);color:#fff}
+  #legend{position:fixed;z-index:900;left:10px;right:10px;bottom:calc(22px + env(safe-area-inset-bottom));max-width:520px;margin:0 auto;
+          display:flex;flex-wrap:wrap;justify-content:center;gap:4px 12px;padding:8px 12px;border-radius:14px;
+          background:var(--glass-strong);border:1px solid var(--line);box-shadow:var(--shadow);font-size:12px;color:var(--muted)}
+  #legend i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-inline-end:5px;vertical-align:-1px}
+  #legend i.dash{background:transparent;border:2px dashed var(--muted)}
+  #legend .credit{flex-basis:100%;text-align:center;direction:ltr;font-size:10px;opacity:.7}
   .btn{border:1px solid var(--line);border-radius:10px;padding:9px 12px;font-weight:700;cursor:pointer;color:#fff;background:var(--navy);font-size:14px}
   .btn.green{background:var(--green);border-color:var(--green)}
   .btn.red{background:var(--red);border-color:var(--red)}
@@ -297,10 +341,8 @@ const EDITOR = String.raw`<!doctype html>
   .cam.osm{background:#2563eb}.cam.admin{background:#16a34a}.cam.community{background:#f59e0b}.cam.off{background:#6b7280;opacity:.65}
   .cam.unchecked{border-style:dashed}
   .cam.drag{background:#dc2626;transform:scale(1.25)}
-  #hint{position:fixed;z-index:1000;left:12px;right:12px;bottom:max(14px,env(safe-area-inset-bottom));background:#000c;color:#fff;
+  #hint{position:fixed;z-index:1000;left:12px;right:12px;bottom:calc(92px + env(safe-area-inset-bottom));background:#000c;color:#fff;
         border-radius:12px;padding:10px 12px;font-size:14px;text-align:center}
-  .legend{font-size:12px;color:var(--muted);width:100%}
-  .legend i{display:inline-block;width:10px;height:10px;border-radius:50%;margin:0 4px 0 10px;vertical-align:middle}
 </style>
 </head>
 <body>
@@ -313,13 +355,17 @@ const EDITOR = String.raw`<!doctype html>
 </div></div>
 
 <div id="top" hidden>
-  <h1>📷 دەستکاریی کامێراکان <span id="count" class="muted" style="font-size:13px"></span></h1>
-  <button class="btn green" id="btnAdd">+ کامێرا</button>
-  <button class="btn" id="btnMe">📍 شوێنی من</button>
-  <button class="btn" id="btnSat">🛰 مانگی دەستکرد</button>
-  <button class="btn" id="btnOff">سڕاوەکان</button>
-  <a class="btn" href="/admin" style="text-decoration:none">↩ ڕاپۆرتەکان</a>
-  <div class="legend"><i style="background:#2563eb"></i>OpenStreetMap<i style="background:#16a34a"></i>هی تۆ<i style="background:#f59e0b"></i>بەکارهێنەران<i style="background:#6b7280"></i>سڕاوە · چوارچێوەی پچڕپچڕ = هێشتا نەپشکنراوە <span style="direction:ltr;display:inline-block;margin-inline-start:10px">Design &amp; Development Hemn A.Muhammad</span></div>
+  <nav class="anav"><a href="/admin">📋 ڕاپۆرتەکان</a><a href="/admin/cameras" class="on">🗺 کامێراکان <span class="n" id="nOn"></span></a></nav>
+  <div class="tools">
+    <button class="tool add" id="btnAdd"><b>＋</b><span>زیادکردن</span></button>
+    <button class="tool" id="btnMe"><b>📍</b><span>شوێنی من</span></button>
+    <button class="tool" id="btnSat"><b>🛰️</b><span>مانگی دەستکرد</span></button>
+    <button class="tool" id="btnOff"><b>🗑️</b><span>سڕاوەکان <span id="nOff"></span></span></button>
+  </div>
+</div>
+<div id="legend" hidden>
+  <span><i style="background:#2563eb"></i>OSM</span><span><i style="background:#16a34a"></i>هی تۆ</span><span><i style="background:#f59e0b"></i>بەکارهێنەر</span><span><i style="background:#6b7280"></i>سڕاوە</span><span><i class="dash"></i>نەپشکنراوە</span>
+  <div class="credit">Design &amp; Development Hemn A.Muhammad</div>
 </div>
 <div id="emap"></div>
 <div id="hint" hidden></div>
@@ -344,7 +390,7 @@ async function call(method, body) {
   return d;
 }
 
-function logout() { pin = ''; sessionStorage.removeItem('kc_admin'); $('top').hidden = true; $('login').hidden = false; }
+function logout() { pin = ''; sessionStorage.removeItem('kc_admin'); $('top').hidden = true; $('legend').hidden = true; $('login').hidden = false; }
 $('btnLogin').onclick = async () => {
   const v = $('pin').value; if (v.length < 8) { $('loginErr').textContent = 'لانیکەم ٨ پیت'; return; }
   pin = v; $('loginErr').textContent = '';
@@ -354,7 +400,7 @@ $('pin').addEventListener('keydown', e => { if (e.key === 'Enter') $('btnLogin')
 
 async function start() {
   data = await call('GET');
-  $('login').hidden = true; $('top').hidden = false;
+  $('login').hidden = true; $('top').hidden = false; $('legend').hidden = false;
   document.documentElement.style.setProperty('--top', $('top').offsetHeight + 'px');
   if (!map) initMap();
   draw(true);
@@ -381,7 +427,8 @@ function draw(fit) {
   layer.clearLayers();
   const shown = all().filter(c => c.active || showOff);
   const on = all().filter(c => c.active).length;
-  $('count').textContent = '(' + on + ' چالاک · ' + (all().length - on) + ' سڕاوە)';
+  $('nOn').textContent = on;
+  $('nOff').textContent = all().length - on ? '(' + (all().length - on) + ')' : '';
   for (const c of shown) {
     const m = L.marker([c.lat, c.lon], { icon: icon(c), draggable: false, autoPan: true });
     m.cam = c;
