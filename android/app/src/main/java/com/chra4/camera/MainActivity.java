@@ -52,6 +52,8 @@ public class MainActivity extends BridgeActivity {
             public void onPageLoaded(WebView view) {
                 view.evaluateJavascript(KameraGuard.HOOK_JS, null); // does nothing if already installed
                 view.evaluateJavascript(pausedJs(!KameraGuard.get(view.getContext()).isVisible()), null);
+                String ui = uiJs(view.getContext());
+                if (ui != null) view.evaluateJavascript(ui, null);   // extra settings (alert voice, about)
             }
         });
     }
@@ -69,6 +71,20 @@ public class MainActivity extends BridgeActivity {
         KameraGuard.get(this).setVisible(false);
         tellPage(true);
         super.onPause();
+    }
+
+    /** www/kg-ui.js (shared with the iPhone app), copied by Capacitor into assets/public. */
+    static String uiJs(Context c) {
+        try (java.io.InputStream in = c.getAssets().open("public/kg-ui.js")) {
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[8192]; int n;
+            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            String ver = "";
+            try { ver = c.getPackageManager().getPackageInfo(c.getPackageName(), 0).versionName; } catch (Exception ignored) { }
+            return "window.__kgApp={platform:'android',version:'" + ver + "'};\n" + out.toString("UTF-8");
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     static String pausedJs(boolean paused) {
