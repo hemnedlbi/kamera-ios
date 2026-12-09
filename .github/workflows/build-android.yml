@@ -42,26 +42,26 @@ jobs:
       - name: Build signed AAB (Google Play)
         env:
           KEYSTORE_B64: ${{ secrets.KAMERA_KEYSTORE_B64 }}
-          KAMERA_KEYSTORE_PASSWORD: ${{ secrets.KAMERA_KEYSTORE_PASSWORD }}
-          KAMERA_KEY_ALIAS: ${{ secrets.KAMERA_KEY_ALIAS }}
-          KAMERA_KEY_PASSWORD: ${{ secrets.KAMERA_KEY_PASSWORD }}
+          STORE_PW_SECRET: ${{ secrets.KAMERA_KEYSTORE_PASSWORD }}
+          KEY_PW_SECRET: ${{ secrets.KAMERA_KEY_PASSWORD }}
+          KEY_ALIAS_SECRET: ${{ secrets.KAMERA_KEY_ALIAS }}
         if: env.KEYSTORE_B64 != ''
         working-directory: android
         run: |
-          # the secret may be pasted from Windows (CRLF, BOM, spaces): keep only base64 characters
+          KS="$RUNNER_TEMP/upload.jks"; OUT="$RUNNER_TEMP/upload-key"; mkdir -p "$OUT"
+          trap 'rm -rf "$KS" "$OUT"' EXIT
+          # a pasted secret can pick up stray characters or lose its '=' padding: keep only base64 characters, pad back
           CLEAN=$(printf '%s' "$KEYSTORE_B64" | tr -cd 'A-Za-z0-9+/=')
-          # diagnostics without printing the key: lengths + the removed (non-base64) bytes only
-          echo "secret length ${#KEYSTORE_B64}, base64 chars ${#CLEAN}"
-          echo "removed bytes (hex): $(printf '%s' "$KEYSTORE_B64" | tr -d 'A-Za-z0-9+/=' | od -An -tx1 | tr -s ' \n' ' ' | cut -c1-120)"
-          FIRST_EQ=$(printf '%s' "$CLEAN" | grep -bo '=' | head -1 | cut -d: -f1); echo "length mod 4: $(( ${#CLEAN} % 4 )), first '=' at: ${FIRST_EQ:-none}"
-          # a copied secret can lose its '=' padding: add it back
           while [ $(( ${#CLEAN} % 4 )) -ne 0 ]; do CLEAN="${CLEAN}="; done
-          printf '%s' "$CLEAN" | base64 -d > "$RUNNER_TEMP/upload.jks"
-          echo "decoded keystore: $(stat -c %s "$RUNNER_TEMP/upload.jks") bytes, sha256 $(sha256sum "$RUNNER_TEMP/upload.jks" | cut -c1-64)"
-          export KAMERA_KEYSTORE_FILE="$RUNNER_TEMP/upload.jks"
+          printf '%s' "$CLEAN" | base64 -d > "$KS"
+          echo "upload key file: $(stat -c %s "$KS") bytes, sha256 $(sha256sum "$KS" | cut -c1-64)"
+          # check passwords + alias before the long Gradle build (never prints them; clear error if wrong)
+          java ../.github/scripts/CheckUploadKey.java "$KS" "$OUT"
+          export KAMERA_KEYSTORE_FILE="$KS"
+          export KAMERA_KEYSTORE_PASSWORD="$(cat "$OUT/store_pw")" KAMERA_KEY_PASSWORD="$(cat "$OUT/key_pw")" KAMERA_KEY_ALIAS="$(cat "$OUT/alias")"
+          echo "::add-mask::$KAMERA_KEYSTORE_PASSWORD"; echo "::add-mask::$KAMERA_KEY_PASSWORD"
           ./gradlew bundleRelease --no-daemon --stacktrace
           cp app/build/outputs/bundle/release/app-release.aab ../Kamera.aab
-          rm -f "$RUNNER_TEMP/upload.jks"
 
       # Without the key secrets: unsigned AAB (signed afterwards with the upload key, outside CI)
       - name: Build unsigned AAB
@@ -73,7 +73,9 @@ jobs:
           ./gradlew bundleRelease --no-daemon --stacktrace
           cp app/build/outputs/bundle/release/app-release.aab ../Kamera-unsigned.aab
 
+      # the test APK is still uploaded and published when only the Google Play AAB failed
       - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && hashFiles('Kamera.apk') != '' }}
         with:
           name: Kamera-android
           path: |
@@ -83,6 +85,7 @@ jobs:
           if-no-files-found: ignore
 
       - name: Publish test APK as a release (easy download on the phone)
+        if: ${{ !cancelled() && hashFiles('Kamera.apk') != '' }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
