@@ -57,7 +57,7 @@ jobs:
           # a copied secret can lose its '=' padding: add it back
           while [ $(( ${#CLEAN} % 4 )) -ne 0 ]; do CLEAN="${CLEAN}="; done
           printf '%s' "$CLEAN" | base64 -d > "$RUNNER_TEMP/upload.jks"
-          echo "decoded keystore: $(stat -c %s "$RUNNER_TEMP/upload.jks") bytes"
+          echo "decoded keystore: $(stat -c %s "$RUNNER_TEMP/upload.jks") bytes, sha256 $(sha256sum "$RUNNER_TEMP/upload.jks" | cut -c1-64)"
           export KAMERA_KEYSTORE_FILE="$RUNNER_TEMP/upload.jks"
           ./gradlew bundleRelease --no-daemon --stacktrace
           cp app/build/outputs/bundle/release/app-release.aab ../Kamera.aab
