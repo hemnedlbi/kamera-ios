@@ -48,8 +48,13 @@ jobs:
         if: env.KEYSTORE_B64 != ''
         working-directory: android
         run: |
-          # the secret may be pasted from Windows (CRLF, spaces): keep only base64 characters
-          printf '%s' "$KEYSTORE_B64" | tr -d '\r\n\t ' | base64 -d > "$RUNNER_TEMP/upload.jks"
+          # the secret may be pasted from Windows (CRLF, BOM, spaces): keep only base64 characters
+          CLEAN=$(printf '%s' "$KEYSTORE_B64" | tr -cd 'A-Za-z0-9+/=')
+          # diagnostics without printing the key: lengths + the removed (non-base64) bytes only
+          echo "secret length ${#KEYSTORE_B64}, base64 chars ${#CLEAN}"
+          echo "removed bytes (hex): $(printf '%s' "$KEYSTORE_B64" | tr -d 'A-Za-z0-9+/=' | od -An -tx1 | tr -s ' \n' ' ' | cut -c1-120)"
+          printf '%s' "$CLEAN" | base64 -d > "$RUNNER_TEMP/upload.jks"
+          echo "decoded keystore: $(stat -c %s "$RUNNER_TEMP/upload.jks") bytes"
           export KAMERA_KEYSTORE_FILE="$RUNNER_TEMP/upload.jks"
           ./gradlew bundleRelease --no-daemon --stacktrace
           cp app/build/outputs/bundle/release/app-release.aab ../Kamera.aab
