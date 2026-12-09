@@ -48,7 +48,8 @@ jobs:
         if: env.KEYSTORE_B64 != ''
         working-directory: android
         run: |
-          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/upload.jks"
+          # the secret may be pasted from Windows (CRLF, spaces): keep only base64 characters
+          printf '%s' "$KEYSTORE_B64" | tr -d '\r\n\t ' | base64 -d > "$RUNNER_TEMP/upload.jks"
           export KAMERA_KEYSTORE_FILE="$RUNNER_TEMP/upload.jks"
           ./gradlew bundleRelease --no-daemon --stacktrace
           cp app/build/outputs/bundle/release/app-release.aab ../Kamera.aab
