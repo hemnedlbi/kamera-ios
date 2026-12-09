@@ -125,6 +125,9 @@ public class CheckUploadKey {
         if (v.isEmpty()) return "empty (the secret is missing)";
         List<String> f = new ArrayList<>();
         f.add(v.codePointCount(0, v.length()) + " characters");
+        if (v.length() > 200 && trim(v).matches("[A-Za-z0-9+/=\\s]+")) {
+            f.add("looks like the key FILE's base64 text (the KAMERA_KEYSTORE_B64 value), not the password");
+        }
         if (v.contains("\n") || v.contains("\r")) f.add("has a line break");
         if (Character.isWhitespace(v.charAt(0)) || v.charAt(0) == '﻿') f.add("starts with a space");
         if (Character.isWhitespace(v.charAt(v.length() - 1))) f.add("ends with a space or line break");
