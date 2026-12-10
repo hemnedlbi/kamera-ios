@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "522982672411",
+    "project_id": "tck-traffic-camera-kurdistan",
+    "storage_bucket": "tck-traffic-camera-kurdistan.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:522982672411:android:b089588fe9bc304eae90be",
+        "android_client_info": {
+          "package_name": "com.chra4.camera"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCV1MBsW_4ljGMwgn_bZpORayZGle6mq3A"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
