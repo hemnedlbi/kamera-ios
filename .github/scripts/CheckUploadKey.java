@@ -11,9 +11,11 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.KeyStore;
+import java.security.MessageDigest;
 import java.security.UnrecoverableKeyException;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -100,6 +102,16 @@ public class CheckUploadKey {
                     + "Put the key's password into KAMERA_KEY_PASSWORD, then re-run this workflow.");
         }
 
+        // 4. is this the upload key Google Play knows? (the certificate fingerprint is public, safe to print)
+        String sha1 = HexFormat.ofDelimiter(":").withUpperCase()
+                .formatHex(MessageDigest.getInstance("SHA-1").digest(ks.getCertificate(alias).getEncoded()));
+        System.out.println("upload certificate SHA-1: " + sha1);
+        String expected = trim(env("EXPECTED_UPLOAD_CERT_SHA1"));
+        if (!expected.isEmpty() && !expected.equalsIgnoreCase(sha1)) {
+            fail("This key opens, but it is not the upload key Google Play knows (Play expects SHA-1 " + expected
+                    + "). Put the right key into KAMERA_KEYSTORE_B64, or after an upload key reset update EXPECTED_UPLOAD_CERT_SHA1 in build-android.yml.");
+        }
+
         Files.writeString(out.resolve("store_pw"), storePw);
         Files.writeString(out.resolve("key_pw"), keyPw);
         Files.writeString(out.resolve("alias"), alias);
@@ -112,7 +124,7 @@ public class CheckUploadKey {
     }
 
     static String trim(String v) {
-        return v.replace("﻿", "").strip();
+        return v.replace("\uFEFF", "").strip();
     }
 
     // skips empty values and values already in the list
@@ -129,11 +141,11 @@ public class CheckUploadKey {
             f.add("looks like the key FILE's base64 text (the KAMERA_KEYSTORE_B64 value), not the password");
         }
         if (v.contains("\n") || v.contains("\r")) f.add("has a line break");
-        if (Character.isWhitespace(v.charAt(0)) || v.charAt(0) == '﻿') f.add("starts with a space");
+        if (Character.isWhitespace(v.charAt(0)) || v.charAt(0) == '\uFEFF') f.add("starts with a space");
         if (Character.isWhitespace(v.charAt(v.length() - 1))) f.add("ends with a space or line break");
         if (trim(v).contains(" ")) f.add("has a space inside");
         if (v.contains(":")) f.add("contains ':' (was a label such as 'password:' pasted too?)");
-        if (v.chars().anyMatch(c -> c > 127 && c != '﻿')) f.add("has non-English letters (keyboard language?)");
+        if (v.chars().anyMatch(c -> c > 127 && c != '\uFEFF')) f.add("has non-English letters (keyboard language?)");
         return String.join(", ", f);
     }
 

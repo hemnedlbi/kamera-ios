@@ -24,6 +24,11 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
+          cache: gradle
+
+      # Maven Central rate-limits GitHub's runners (429): download from Google's mirror of it instead
+      - name: Use a Maven Central mirror
+        run: mkdir -p ~/.gradle/init.d && cp android/ci/maven-mirror.gradle ~/.gradle/init.d/
 
       - name: Install packages
         run: npm ci || npm install
@@ -45,6 +50,8 @@ jobs:
           STORE_PW_SECRET: ${{ secrets.KAMERA_KEYSTORE_PASSWORD }}
           KEY_PW_SECRET: ${{ secrets.KAMERA_KEY_PASSWORD }}
           KEY_ALIAS_SECRET: ${{ secrets.KAMERA_KEY_ALIAS }}
+          # the upload certificate Google Play knows (signed TCK 1.0.8); change it only after an upload key reset
+          EXPECTED_UPLOAD_CERT_SHA1: DD:E9:4E:E0:34:4B:77:E0:C0:93:66:41:30:26:FE:BF:5E:22:D8:A0
         if: env.KEYSTORE_B64 != ''
         working-directory: android
         run: |
@@ -92,7 +99,7 @@ jobs:
           # main -> "android-latest"; any other branch -> pre-release "android-test-<branch>"
           if [ "$GITHUB_REF_NAME" = "main" ]; then TAG=android-latest; PRE=""; else TAG="android-test-$(echo "$GITHUB_REF_NAME" | tr '/' '-')"; PRE="--prerelease"; fi
           gh release delete "$TAG" -y --cleanup-tag || true
-          FILES="Kamera.apk"; [ -f Kamera-unsigned.aab ] && FILES="$FILES Kamera-unsigned.aab"
+          FILES="Kamera.apk"; [ -f Kamera.aab ] && FILES="$FILES Kamera.aab"; [ -f Kamera-unsigned.aab ] && FILES="$FILES Kamera-unsigned.aab"
           gh release create "$TAG" $FILES $PRE --target "$GITHUB_SHA" \
             --title "TCK Android — build ${{ github.run_number }} ($GITHUB_REF_NAME)" \
             --notes "Test APK for Android (install directly on the phone). Design & Development Hemn A.Muhammad"
