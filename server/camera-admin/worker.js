@@ -13,6 +13,16 @@
    POST /api/admin/review       deletes is kept first (table "deleted_reports"), so a
                                 deleted camera can be brought back in the editor
                                 (/admin's own "سڕینەوە" button calls /api/admin/review)
+   GET  /admin/notify           send news to every TCK user (push notification + in-app)
+   GET  /api/admin/notify       sent news with their results (admin only)
+   POST /api/admin/notify       { title, body } → saved in D1 "notices" and sent as a push
+                                notification to the Firebase topic "all" (admin only)
+   GET  /api/notices            the newest news (public): the apps show the newest unseen
+                                one when they have internet, so nobody misses it
+
+ Push needs the Worker secret FCM_SERVICE_ACCOUNT: the JSON key of a Firebase service account
+ (Firebase console → Project settings → Service accounts → Generate new private key).
+ Without it the news is still saved and shown in the apps, but no push is sent.
 
  The admin password is the same one as /admin: it is checked by asking the Pages site
  (camera-4chra.pages.dev/api/admin/reports) with the same x-admin-pin header, so no
@@ -30,6 +40,14 @@ export default {
     try {
       if (url.pathname === '/cameras.json' && req.method === 'GET') return camerasJson(env);
       if (url.pathname === '/admin/cameras' || url.pathname === '/admin/cameras/') return html(EDITOR);
+      if (url.pathname === '/admin/notify' || url.pathname === '/admin/notify/') return html(NOTIFY);
+      if (url.pathname === '/api/notices' && req.method === 'GET') return notices(env);
+      if (url.pathname === '/api/admin/notify') {
+        if (!(await isAdmin(req))) return json({ error: 'auth' }, 401);
+        await ensureNotices(env);
+        if (req.method === 'GET') return json({ notices: (await env.DB.prepare('SELECT * FROM notices ORDER BY id DESC LIMIT 50').all()).results, push: !!env.FCM_SERVICE_ACCOUNT });
+        if (req.method === 'POST') return json(await sendNotice(env, await req.json()));
+      }
       if ((url.pathname === '/admin' || url.pathname === '/admin/') && req.method === 'GET') return adminPage(req, url);
       if (url.pathname === '/api/admin/cameras') {
         if (!(await isAdmin(req))) return json({ error: 'auth' }, 401);
@@ -48,6 +66,79 @@ export default {
     }
   },
 };
+
+// ------------------------------------------------------------------ news (push notifications)
+
+let noticesReady = false;
+async function ensureNotices(env) {
+  if (noticesReady) return;
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS notices(
+    id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, body TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now')), push TEXT)`).run();
+  noticesReady = true;
+}
+
+async function notices(env) {
+  await ensureNotices(env);
+  const { results } = await env.DB.prepare('SELECT id, title, body, created_at FROM notices ORDER BY id DESC LIMIT 20').all();
+  return new Response(JSON.stringify({ notices: results }), {
+    headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'public, max-age=60', 'access-control-allow-origin': '*' },
+  });
+}
+
+async function sendNotice(env, b) {
+  const title = String(b.title || '').trim().slice(0, 80), body = String(b.body || '').trim().slice(0, 600);
+  if (!title) return { error: 'title' };
+  const row = await env.DB.prepare('INSERT INTO notices(title, body) VALUES (?, ?) RETURNING id, created_at').bind(title, body).first();
+  let push = 'no FCM_SERVICE_ACCOUNT secret: shown in the apps only';
+  if (env.FCM_SERVICE_ACCOUNT) {
+    try { push = await fcmSend(JSON.parse(env.FCM_SERVICE_ACCOUNT), { id: row.id, title, body, created_at: row.created_at }); }
+    catch (e) { push = 'error: ' + (e && e.message || e); }
+  }
+  await env.DB.prepare('UPDATE notices SET push = ? WHERE id = ?').bind(push, row.id).run();
+  return { ok: true, id: row.id, push };
+}
+
+const b64url = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+let fcmAuth = null; // { token, exp } per isolate
+async function fcmAccessToken(sa) {
+  if (fcmAuth && fcmAuth.exp > Date.now() + 60000) return fcmAuth.token;
+  const now = Math.floor(Date.now() / 1000), enc = new TextEncoder();
+  const part = o => b64url(enc.encode(JSON.stringify(o)));
+  const unsigned = part({ alg: 'RS256', typ: 'JWT' }) + '.' + part({
+    iss: sa.client_email, scope: 'https://www.googleapis.com/auth/firebase.messaging',
+    aud: 'https://oauth2.googleapis.com/token', iat: now, exp: now + 3600,
+  });
+  const der = Uint8Array.from(atob(sa.private_key.replace(/-----[^-]+-----/g, '').replace(/\s+/g, '')), c => c.charCodeAt(0));
+  const key = await crypto.subtle.importKey('pkcs8', der, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['sign']);
+  const sig = await crypto.subtle.sign('RSASSA-PKCS1-v1_5', key, enc.encode(unsigned));
+  const r = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: 'grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion=' + unsigned + '.' + b64url(sig),
+  });
+  const d = await r.json();
+  if (!d.access_token) throw new Error('google auth: ' + (d.error_description || d.error || r.status));
+  fcmAuth = { token: d.access_token, exp: Date.now() + (d.expires_in || 3600) * 1000 };
+  return fcmAuth.token;
+}
+
+/** One push to every phone that subscribed to the topic "all" (the apps do that themselves). */
+async function fcmSend(sa, n) {
+  const token = await fcmAccessToken(sa);
+  const r = await fetch(`https://fcm.googleapis.com/v1/projects/${sa.project_id}/messages:send`, {
+    method: 'POST', headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
+    body: JSON.stringify({ message: {
+      topic: 'all',
+      notification: { title: n.title, body: n.body },
+      data: { id: String(n.id), title: n.title, body: n.body, created_at: String(n.created_at || '') },
+      android: { priority: 'high', notification: { sound: 'default' } },
+      apns: { payload: { aps: { sound: 'default' } } },
+    } }),
+  });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error((d.error && d.error.message) || ('FCM ' + r.status));
+  return 'sent ' + (d.name || '');
+}
 
 // ------------------------------------------------------------------ helpers
 
@@ -475,3 +566,103 @@ if (pin) start().catch(() => { $('login').hidden = false; }); else { $('login').
 </script>
 </body>
 </html>`;
+
+// ------------------------------------------------------------------ /admin/notify page
+
+const NOTIFY = String.raw`<!doctype html>
+<html lang="ckb" dir="rtl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>ناردنی ئاگاداری — TCK</title>
+<style>
+:root{color-scheme:dark;--bg:#0a1124;--card:#121c36;--line:rgba(255,255,255,.1);--text:#e8eefc;--muted:#9fb0d0;--blue:#2f80ff;--green:#16a34a;--red:#e11d48}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font-family:"Sarkar Aljazeera","Segoe UI",Tahoma,sans-serif;line-height:1.7}
+main{max-width:620px;margin:0 auto;padding:20px 16px 60px}
+h1{font-size:21px;margin:6px 0 2px}p.sub{margin:0 0 18px;color:var(--muted);font-size:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;margin-bottom:16px}
+label{display:block;font-size:14px;color:var(--muted);margin:0 0 6px}
+input,textarea{width:100%;font:inherit;font-size:16px;color:var(--text);background:#0b142b;border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-bottom:12px}
+textarea{min-height:120px;resize:vertical}
+button{font:inherit;font-size:16px;border:0;border-radius:12px;padding:11px 20px;background:var(--blue);color:#fff;cursor:pointer}
+button:disabled{opacity:.5}
+.row{display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+.count{font-size:12px;color:var(--muted)}
+.err{color:#fda4af;font-size:14px;min-height:1.4em}
+.warn{background:rgba(245,158,11,.12);border-color:rgba(245,158,11,.35);color:#fcd34d;font-size:14px}
+.preview{background:#e9edf5;color:#111;border-radius:14px;padding:10px 12px;font-family:-apple-system,"Segoe UI",sans-serif;font-size:14px;direction:rtl}
+.preview b{display:block}.preview small{color:#555}
+ul{list-style:none;margin:0;padding:0}
+li{border-top:1px solid var(--line);padding:10px 0}li:first-child{border-top:0}
+li b{display:block}li .meta{font-size:12px;color:var(--muted);direction:ltr;text-align:right}
+li .ok{color:#86efac}li .bad{color:#fda4af}
+.toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:#111a33;border:1px solid var(--line);padding:10px 18px;border-radius:12px}
+.credit{color:#5d6d8f;font-size:11px;text-align:center;margin-top:30px}
+</style></head><body><main>
+<h1>ناردنی ئاگاداری بۆ بەکارهێنەرانی TCK</h1>
+<p class="sub">وەک ئاگاداری (push) دەگاتە هەموو مۆبایلەکان، و لە ناو ئەپەکەشدا دەردەکەوێت.</p>
+
+<div class="card" id="login">
+  <label for="pin">وشەی نهێنیی بەڕێوەبردن (هەمان هی /admin)</label>
+  <input type="password" id="pin" autocomplete="current-password">
+  <div class="row"><button id="btnLogin">چوونەژوورەوە</button><span class="err" id="loginErr"></span></div>
+</div>
+
+<div id="app" hidden>
+  <div class="card warn" id="noPush" hidden>Firebase هێشتا نەبەستراوە: ئاگادارییەکە پاشەکەوت دەکرێت و لە ناو ئەپەکەدا دەردەکەوێت، بەڵام وەک push نانێردرێت.</div>
+  <div class="card">
+    <label for="title">سەردێڕ</label>
+    <input id="title" maxlength="80" placeholder="بۆ نموونە: کامێرای نوێ لە ڕێگای هەولێر–شەقڵاوە">
+    <label for="body">دەق</label>
+    <textarea id="body" maxlength="600" placeholder="ئەوەی دەتەوێت بەکارهێنەران بیزانن"></textarea>
+    <p class="count" id="count">0 / 600</p>
+    <label>پێشبینین</label>
+    <div class="preview"><b id="pvT">سەردێڕ</b><span id="pvB"></span><br><small>TCK · ئێستا</small></div>
+    <div class="row" style="margin-top:14px"><button id="btnSend">ناردن بۆ هەمووان</button><span class="err" id="sendErr"></span></div>
+  </div>
+  <div class="card"><label>ئاگادارییە نێردراوەکان</label><ul id="list"></ul></div>
+</div>
+<div class="toast" id="toast" hidden></div>
+<p class="credit">Design &amp; Development Hemn A.Muhammad</p>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+let pin = sessionStorage.getItem('kc_admin') || '';
+const esc = s => String(s ?? '').replace(/[&<>"]/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[m]));
+function toast(m) { const t = $('toast'); t.textContent = m; t.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => t.hidden = true, 3000); }
+async function call(method, body) {
+  const r = await fetch('/api/admin/notify', { method, headers: { 'content-type': 'application/json', 'x-admin-pin': pin }, body: body ? JSON.stringify(body) : undefined });
+  const d = await r.json().catch(() => ({}));
+  if (r.status === 401) { pin = ''; sessionStorage.removeItem('kc_admin'); $('app').hidden = true; $('login').hidden = false; throw new Error('auth'); }
+  if (!r.ok || d.error) throw new Error(d.error || r.status);
+  return d;
+}
+function draw(d) {
+  $('noPush').hidden = !!d.push;
+  $('list').innerHTML = d.notices.length ? d.notices.map(n => '<li><b>' + esc(n.title) + '</b>' + esc(n.body) +
+    '<div class="meta">' + esc(n.created_at) + ' UTC · <span class="' + (/^sent/.test(n.push || '') ? 'ok' : 'bad') + '">' + esc(n.push || '') + '</span></div></li>').join('')
+    : '<li class="meta">هێشتا هیچ نەنێردراوە</li>';
+}
+async function start() { draw(await call('GET')); $('login').hidden = true; $('app').hidden = false; }
+$('btnLogin').onclick = async () => {
+  const v = $('pin').value; if (v.length < 8) { $('loginErr').textContent = 'لانیکەم ٨ پیت'; return; }
+  pin = v; $('loginErr').textContent = '';
+  try { await start(); sessionStorage.setItem('kc_admin', pin); } catch (e) { $('loginErr').textContent = e.message === 'auth' ? 'وشەی نهێنی هەڵەیە' : 'هەڵە: ' + e.message; }
+};
+$('pin').addEventListener('keydown', e => { if (e.key === 'Enter') $('btnLogin').click(); });
+function pv() { $('pvT').textContent = $('title').value || 'سەردێڕ'; $('pvB').textContent = $('body').value; $('count').textContent = $('body').value.length + ' / 600'; }
+$('title').oninput = pv; $('body').oninput = pv;
+$('btnSend').onclick = async () => {
+  const title = $('title').value.trim(), body = $('body').value.trim();
+  if (!title) { $('sendErr').textContent = 'سەردێڕ بنووسە'; return; }
+  if (!confirm('ئەم ئاگادارییە بۆ هەموو بەکارهێنەرانی TCK بنێردرێت؟')) return;
+  $('btnSend').disabled = true; $('sendErr').textContent = '';
+  try {
+    const r = await call('POST', { title, body });
+    toast(/^sent/.test(r.push) ? 'نێردرا بۆ هەمووان ✓' : 'پاشەکەوت کرا — لە ناو ئەپەکەدا دەردەکەوێت');
+    $('title').value = ''; $('body').value = ''; pv(); draw(await call('GET'));
+  } catch (e) { if (e.message !== 'auth') $('sendErr').textContent = 'نەنێردرا: ' + e.message; }
+  $('btnSend').disabled = false;
+};
+if (pin) start().catch(() => {});
+</script></body></html>`;

@@ -18,6 +18,7 @@ import Capacitor
 import CoreLocation
 import UserNotifications
 import AVFoundation
+import Network
 
 // MARK: - Bridge view controller that wires the page to KameraGuard
 
@@ -52,6 +53,11 @@ class KameraBridgeViewController: CAPBridgeViewController {
     /// own reading is a little behind, and starts again from nothing after the app was in the background.
     func showSpeed(_ kmh: Double) {
         webView?.evaluateJavaScript(String(format: "window.__kgSpeed && window.__kgSpeed(%.1f);", kmh), completionHandler: nil)
+    }
+
+    /// Internet came back: the page downloads the newest camera lists too (app.js).
+    func refreshPage() {
+        webView?.evaluateJavaScript("window.__kcRefresh && window.__kcRefresh();", completionHandler: nil)
     }
 
     /// The app came back to the screen: move the map to the driver and follow again (kg-map.js).
@@ -131,6 +137,8 @@ final class KameraGuard: NSObject, CLLocationManagerDelegate, AVAudioPlayerDeleg
     private var lastMoving = Date()
     private var bgSession: AnyObject?         // CLBackgroundActivitySession on iOS 17+
     private var startedFromCar = false        // switched on from the CarPlay screen, not the page
+    private let netMonitor = NWPathMonitor()
+    private var lastNetRefresh = Date.distantPast
 
     private override init() {
         super.init()
@@ -148,6 +156,22 @@ final class KameraGuard: NSObject, CLLocationManagerDelegate, AVAudioPlayerDeleg
                                                name: UIApplication.didBecomeActiveNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(appDidEnterBackground),
                                                name: UIApplication.didEnterBackgroundNotification, object: nil)
+        // whenever the phone gets internet (again), the camera lists are downloaded anew
+        netMonitor.pathUpdateHandler = { [weak self] path in
+            guard path.status == .satisfied else { return }
+            DispatchQueue.main.async { self?.networkAvailable() }
+        }
+        netMonitor.start(queue: DispatchQueue(label: "kg.network"))
+    }
+
+    /// Internet is there (again): update the camera lists here and on the page (at most every 2 minutes).
+    private func networkAvailable() {
+        guard Date().timeIntervalSince(lastNetRefresh) > 120 else { return }
+        lastNetRefresh = Date()
+        refreshCams()
+        if UIApplication.shared.applicationState == .active {
+            KameraBridgeViewController.current?.refreshPage()
+        }
     }
 
     private static let kVoice = "kg.voice"
@@ -513,6 +537,8 @@ final class KameraGuard: NSObject, CLLocationManagerDelegate, AVAudioPlayerDeleg
 
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         guard running else { return }
+        // long drives: fetch the newest camera lists every 6 hours (does nothing without internet)
+        if Date().timeIntervalSince(lastNetRefresh) > 6 * 3600 { lastNetRefresh = Date(); refreshCams() }
         if sleeping {
             // a significant change while parked: wake only if we really moved away from the parked spot
             if let p = lastFix, let n = locations.last, n.distance(from: p) < Self.wakeRadius,
