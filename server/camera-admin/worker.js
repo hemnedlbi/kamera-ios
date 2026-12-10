@@ -7,12 +7,22 @@
    GET  /admin/cameras          map editor: move (drag), delete / restore, speed, add, mark checked
    GET  /api/admin/cameras      all cameras for the editor (admin only)
    POST /api/admin/cameras      { action, id, ... } changes (admin only)
-   GET  /admin                  the Pages site's reports page, with a "🗺 هەموو کامێراکان" button added
-                                that opens /admin/cameras (same tab, so no second login)
+   GET  /admin                  the Pages site's reports page with the admin menu (reports, cameras,
+                                news) added, so the pages open in the same tab without a second login
    *    /api/admin/reports*     passed to the Pages site, but a copy of every report it
    POST /api/admin/review       deletes is kept first (table "deleted_reports"), so a
                                 deleted camera can be brought back in the editor
                                 (/admin's own "سڕینەوە" button calls /api/admin/review)
+   GET  /admin/notify           send news to every TCK user (push notification + in-app)
+   GET  /api/admin/notify       sent news with their results (admin only)
+   POST /api/admin/notify       { title, body } → saved in D1 "notices" and sent as a push
+                                notification to the Firebase topic "all" (admin only)
+   GET  /api/notices            the newest news (public): the apps show the newest unseen
+                                one when they have internet, so nobody misses it
+
+ Push needs the Worker secret FCM_SERVICE_ACCOUNT: the JSON key of a Firebase service account
+ (Firebase console → Project settings → Service accounts → Generate new private key).
+ Without it the news is still saved and shown in the apps, but no push is sent.
 
  The admin password is the same one as /admin: it is checked by asking the Pages site
  (camera-4chra.pages.dev/api/admin/reports) with the same x-admin-pin header, so no
@@ -30,6 +40,14 @@ export default {
     try {
       if (url.pathname === '/cameras.json' && req.method === 'GET') return camerasJson(env);
       if (url.pathname === '/admin/cameras' || url.pathname === '/admin/cameras/') return html(EDITOR);
+      if (url.pathname === '/admin/notify' || url.pathname === '/admin/notify/') return html(NOTIFY);
+      if (url.pathname === '/api/notices' && req.method === 'GET') return notices(env);
+      if (url.pathname === '/api/admin/notify') {
+        if (!(await isAdmin(req))) return json({ error: 'auth' }, 401);
+        await ensureNotices(env);
+        if (req.method === 'GET') return json({ notices: (await env.DB.prepare('SELECT * FROM notices ORDER BY id DESC LIMIT 50').all()).results, push: !!env.FCM_SERVICE_ACCOUNT });
+        if (req.method === 'POST') return json(await sendNotice(env, await req.json()));
+      }
       if ((url.pathname === '/admin' || url.pathname === '/admin/') && req.method === 'GET') return adminPage(req, url);
       if (url.pathname === '/api/admin/cameras') {
         if (!(await isAdmin(req))) return json({ error: 'auth' }, 401);
@@ -48,6 +66,79 @@ export default {
     }
   },
 };
+
+// ------------------------------------------------------------------ news (push notifications)
+
+let noticesReady = false;
+async function ensureNotices(env) {
+  if (noticesReady) return;
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS notices(
+    id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, body TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now')), push TEXT)`).run();
+  noticesReady = true;
+}
+
+async function notices(env) {
+  await ensureNotices(env);
+  const { results } = await env.DB.prepare('SELECT id, title, body, created_at FROM notices ORDER BY id DESC LIMIT 20').all();
+  return new Response(JSON.stringify({ notices: results }), {
+    headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'public, max-age=60', 'access-control-allow-origin': '*' },
+  });
+}
+
+async function sendNotice(env, b) {
+  const title = String(b.title || '').trim().slice(0, 80), body = String(b.body || '').trim().slice(0, 600);
+  if (!title) return { error: 'title' };
+  const row = await env.DB.prepare('INSERT INTO notices(title, body) VALUES (?, ?) RETURNING id, created_at').bind(title, body).first();
+  let push = 'no FCM_SERVICE_ACCOUNT secret: shown in the apps only';
+  if (env.FCM_SERVICE_ACCOUNT) {
+    try { push = await fcmSend(JSON.parse(env.FCM_SERVICE_ACCOUNT), { id: row.id, title, body, created_at: row.created_at }); }
+    catch (e) { push = 'error: ' + (e && e.message || e); }
+  }
+  await env.DB.prepare('UPDATE notices SET push = ? WHERE id = ?').bind(push, row.id).run();
+  return { ok: true, id: row.id, push };
+}
+
+const b64url = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+let fcmAuth = null; // { token, exp } per isolate
+async function fcmAccessToken(sa) {
+  if (fcmAuth && fcmAuth.exp > Date.now() + 60000) return fcmAuth.token;
+  const now = Math.floor(Date.now() / 1000), enc = new TextEncoder();
+  const part = o => b64url(enc.encode(JSON.stringify(o)));
+  const unsigned = part({ alg: 'RS256', typ: 'JWT' }) + '.' + part({
+    iss: sa.client_email, scope: 'https://www.googleapis.com/auth/firebase.messaging',
+    aud: 'https://oauth2.googleapis.com/token', iat: now, exp: now + 3600,
+  });
+  const der = Uint8Array.from(atob(sa.private_key.replace(/-----[^-]+-----/g, '').replace(/\s+/g, '')), c => c.charCodeAt(0));
+  const key = await crypto.subtle.importKey('pkcs8', der, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['sign']);
+  const sig = await crypto.subtle.sign('RSASSA-PKCS1-v1_5', key, enc.encode(unsigned));
+  const r = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: 'grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion=' + unsigned + '.' + b64url(sig),
+  });
+  const d = await r.json();
+  if (!d.access_token) throw new Error('google auth: ' + (d.error_description || d.error || r.status));
+  fcmAuth = { token: d.access_token, exp: Date.now() + (d.expires_in || 3600) * 1000 };
+  return fcmAuth.token;
+}
+
+/** One push to every phone that subscribed to the topic "all" (the apps do that themselves). */
+async function fcmSend(sa, n) {
+  const token = await fcmAccessToken(sa);
+  const r = await fetch(`https://fcm.googleapis.com/v1/projects/${sa.project_id}/messages:send`, {
+    method: 'POST', headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
+    body: JSON.stringify({ message: {
+      topic: 'all',
+      notification: { title: n.title, body: n.body },
+      data: { id: String(n.id), title: n.title, body: n.body, created_at: String(n.created_at || '') },
+      android: { priority: 'high', notification: { sound: 'default' } },
+      apns: { payload: { aps: { sound: 'default' } } },
+    } }),
+  });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error((d.error && d.error.message) || ('FCM ' + r.status));
+  return 'sent ' + (d.name || '');
+}
 
 // ------------------------------------------------------------------ helpers
 
@@ -115,17 +206,45 @@ async function camerasJson(env) {
   }
 }
 
-/// The /admin reports page from the Pages site, with a button to the camera editor next to
-/// its tabs. Both pages keep the password in sessionStorage "kc_admin", so the editor opens
-/// without asking again. If anything is unexpected, the page is passed on unchanged.
-const EDITOR_LINK = '<a class="btn" href="/admin/cameras" style="text-decoration:none;background:#2563eb;border-color:#2563eb">🗺 هەموو کامێراکان · دەستکاری و سڕینەوە</a>';
+/// The admin menu shared by /admin and /admin/cameras: two halves, the open page in blue.
+const NAV_CSS = `
+  .anav{display:grid;grid-template-columns:1fr 1fr 1fr;gap:4px;padding:4px;background:var(--card);border:1px solid var(--line);border-radius:14px}
+  .anav a{display:flex;align-items:center;justify-content:center;gap:6px;padding:10px 6px;border-radius:10px;
+          color:var(--muted);font-weight:700;font-size:15px;text-decoration:none;white-space:nowrap}
+  .anav a.on{background:var(--blue);color:#fff}
+  .anav .n{font-size:12px;background:rgba(255,255,255,.22);border-radius:20px;padding:1px 7px}
+  .anav .n:empty{display:none}`;
+
+/// The /admin reports page from the Pages site, restyled for phones, with the shared menu
+/// at the top of the panel and "چوونەدەرەوە" moved to the bottom. Both pages keep the
+/// password in sessionStorage "kc_admin", so the camera map opens without asking again.
+/// If anything is unexpected, the page is passed on unchanged.
+const ADMIN_CSS = NAV_CSS + `
+  .wrap{padding-top:max(14px,env(safe-area-inset-top))}
+  h1{font-size:19px;margin:4px 0 12px}
+  .anav{margin-bottom:12px}
+  .tabs{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-bottom:10px}
+  .tabs .btn{padding:9px 4px;font-size:14px;white-space:nowrap;border-radius:12px}
+  #amap{height:230px}
+  .card{border-radius:16px;padding:14px}
+  .item{gap:8px}
+  .item .meta{flex:1 1 100%;min-width:0}
+  .item select{flex:0 0 auto;padding:9px 6px}
+  .item .btn{flex:1 1 0;min-width:0;padding:10px 6px;font-size:14px;border-radius:12px}
+  #btnOut{display:block;margin:18px auto 0;background:transparent;color:var(--muted);font-size:14px;font-weight:600}`;
+const ADMIN_NAV = '<nav class="anav"><a href="/admin" class="on">📋 ڕاپۆرتەکان</a><a href="/admin/cameras">🗺 کامێراکان</a><a href="/admin/notify">📣 ئاگاداری</a></nav>';
 async function adminPage(req, url) {
   const h = new Headers(req.headers);
   h.delete('if-none-match'); h.delete('if-modified-since'); // always get the full page, never a 304 of the old copy
   const res = await fetch(PAGES + url.pathname + url.search, { headers: h, redirect: 'manual' });
   if (res.status !== 200 || !(res.headers.get('content-type') || '').includes('text/html')) return res;
   const out = new HTMLRewriter()
-    .on('#btnOut', { element(e) { e.before(EDITOR_LINK, { html: true }); } })
+    .on('head', { element(e) { e.append('<style>' + ADMIN_CSS + '</style>', { html: true }); } })
+    .on('#btnOut', { element(e) { e.remove(); } })
+    .on('#panel', { element(e) {
+      e.prepend(ADMIN_NAV, { html: true });
+      e.append('<button class="btn" id="btnOut">چوونەدەرەوە</button>', { html: true });
+    } })
     .transform(res);
   const r = new Response(out.body, out);
   r.headers.delete('etag');
@@ -275,9 +394,25 @@ const EDITOR = String.raw`<!doctype html>
 <link rel="stylesheet" href="/style.css?v=5">
 <style>
   html,body{height:100%;margin:0;overflow:hidden}
-  #top{position:fixed;inset:0 0 auto 0;z-index:1000;display:flex;gap:8px;align-items:center;flex-wrap:wrap;
-       padding:10px 12px;padding-top:max(10px,env(safe-area-inset-top));background:var(--navy2);border-bottom:1px solid var(--line)}
-  #top h1{font-size:17px;margin:0 0 0 auto}
+  #top{position:fixed;inset:0 0 auto 0;z-index:1000;display:flex;flex-direction:column;gap:8px;
+       padding:10px 12px;padding-top:max(10px,env(safe-area-inset-top));background:var(--glass-strong);
+       backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-bottom:1px solid var(--line);box-shadow:var(--shadow)}
+  #top[hidden],#legend[hidden]{display:none}
+  #top>*{width:100%;max-width:640px;margin:0 auto}
+  ${NAV_CSS}
+  .tools{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+  .tool{display:flex;flex-direction:column;align-items:center;gap:4px;padding:8px 2px 7px;border-radius:12px;
+        border:1px solid var(--line);background:var(--card);color:var(--text);cursor:pointer;font-weight:700}
+  .tool b{font-size:18px;line-height:1.1}
+  .tool span{font-size:12px;white-space:nowrap}
+  .tool.add{background:var(--green);border-color:var(--green);color:#fff}
+  .tool.on{background:var(--blue);border-color:var(--blue);color:#fff}
+  #legend{position:fixed;z-index:900;left:10px;right:10px;bottom:calc(22px + env(safe-area-inset-bottom));max-width:520px;margin:0 auto;
+          display:flex;flex-wrap:wrap;justify-content:center;gap:4px 12px;padding:8px 12px;border-radius:14px;
+          background:var(--glass-strong);border:1px solid var(--line);box-shadow:var(--shadow);font-size:12px;color:var(--muted)}
+  #legend i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-inline-end:5px;vertical-align:-1px}
+  #legend i.dash{background:transparent;border:2px dashed var(--muted)}
+  #legend .credit{flex-basis:100%;text-align:center;direction:ltr;font-size:10px;opacity:.7}
   .btn{border:1px solid var(--line);border-radius:10px;padding:9px 12px;font-weight:700;cursor:pointer;color:#fff;background:var(--navy);font-size:14px}
   .btn.green{background:var(--green);border-color:var(--green)}
   .btn.red{background:var(--red);border-color:var(--red)}
@@ -297,10 +432,8 @@ const EDITOR = String.raw`<!doctype html>
   .cam.osm{background:#2563eb}.cam.admin{background:#16a34a}.cam.community{background:#f59e0b}.cam.off{background:#6b7280;opacity:.65}
   .cam.unchecked{border-style:dashed}
   .cam.drag{background:#dc2626;transform:scale(1.25)}
-  #hint{position:fixed;z-index:1000;left:12px;right:12px;bottom:max(14px,env(safe-area-inset-bottom));background:#000c;color:#fff;
+  #hint{position:fixed;z-index:1000;left:12px;right:12px;bottom:calc(92px + env(safe-area-inset-bottom));background:#000c;color:#fff;
         border-radius:12px;padding:10px 12px;font-size:14px;text-align:center}
-  .legend{font-size:12px;color:var(--muted);width:100%}
-  .legend i{display:inline-block;width:10px;height:10px;border-radius:50%;margin:0 4px 0 10px;vertical-align:middle}
 </style>
 </head>
 <body>
@@ -313,13 +446,17 @@ const EDITOR = String.raw`<!doctype html>
 </div></div>
 
 <div id="top" hidden>
-  <h1>📷 دەستکاریی کامێراکان <span id="count" class="muted" style="font-size:13px"></span></h1>
-  <button class="btn green" id="btnAdd">+ کامێرا</button>
-  <button class="btn" id="btnMe">📍 شوێنی من</button>
-  <button class="btn" id="btnSat">🛰 مانگی دەستکرد</button>
-  <button class="btn" id="btnOff">سڕاوەکان</button>
-  <a class="btn" href="/admin" style="text-decoration:none">↩ ڕاپۆرتەکان</a>
-  <div class="legend"><i style="background:#2563eb"></i>OpenStreetMap<i style="background:#16a34a"></i>هی تۆ<i style="background:#f59e0b"></i>بەکارهێنەران<i style="background:#6b7280"></i>سڕاوە · چوارچێوەی پچڕپچڕ = هێشتا نەپشکنراوە <span style="direction:ltr;display:inline-block;margin-inline-start:10px">Design &amp; Development Hemn A.Muhammad</span></div>
+  <nav class="anav"><a href="/admin">📋 ڕاپۆرتەکان</a><a href="/admin/cameras" class="on">🗺 کامێراکان <span class="n" id="nOn"></span></a><a href="/admin/notify">📣 ئاگاداری</a></nav>
+  <div class="tools">
+    <button class="tool add" id="btnAdd"><b>＋</b><span>زیادکردن</span></button>
+    <button class="tool" id="btnMe"><b>📍</b><span>شوێنی من</span></button>
+    <button class="tool" id="btnSat"><b>🛰️</b><span>مانگی دەستکرد</span></button>
+    <button class="tool" id="btnOff"><b>🗑️</b><span>سڕاوەکان <span id="nOff"></span></span></button>
+  </div>
+</div>
+<div id="legend" hidden>
+  <span><i style="background:#2563eb"></i>OSM</span><span><i style="background:#16a34a"></i>هی تۆ</span><span><i style="background:#f59e0b"></i>بەکارهێنەر</span><span><i style="background:#6b7280"></i>سڕاوە</span><span><i class="dash"></i>نەپشکنراوە</span>
+  <div class="credit">Design &amp; Development Hemn A.Muhammad</div>
 </div>
 <div id="emap"></div>
 <div id="hint" hidden></div>
@@ -344,7 +481,7 @@ async function call(method, body) {
   return d;
 }
 
-function logout() { pin = ''; sessionStorage.removeItem('kc_admin'); $('top').hidden = true; $('login').hidden = false; }
+function logout() { pin = ''; sessionStorage.removeItem('kc_admin'); $('top').hidden = true; $('legend').hidden = true; $('login').hidden = false; }
 $('btnLogin').onclick = async () => {
   const v = $('pin').value; if (v.length < 8) { $('loginErr').textContent = 'لانیکەم ٨ پیت'; return; }
   pin = v; $('loginErr').textContent = '';
@@ -354,7 +491,7 @@ $('pin').addEventListener('keydown', e => { if (e.key === 'Enter') $('btnLogin')
 
 async function start() {
   data = await call('GET');
-  $('login').hidden = true; $('top').hidden = false;
+  $('login').hidden = true; $('top').hidden = false; $('legend').hidden = false;
   document.documentElement.style.setProperty('--top', $('top').offsetHeight + 'px');
   if (!map) initMap();
   draw(true);
@@ -381,7 +518,8 @@ function draw(fit) {
   layer.clearLayers();
   const shown = all().filter(c => c.active || showOff);
   const on = all().filter(c => c.active).length;
-  $('count').textContent = '(' + on + ' چالاک · ' + (all().length - on) + ' سڕاوە)';
+  $('nOn').textContent = on;
+  $('nOff').textContent = all().length - on ? '(' + (all().length - on) + ')' : '';
   for (const c of shown) {
     const m = L.marker([c.lat, c.lon], { icon: icon(c), draggable: false, autoPan: true });
     m.cam = c;
@@ -475,3 +613,107 @@ if (pin) start().catch(() => { $('login').hidden = false; }); else { $('login').
 </script>
 </body>
 </html>`;
+
+// ------------------------------------------------------------------ /admin/notify page
+
+const NOTIFY = String.raw`<!doctype html>
+<html lang="ckb" dir="rtl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>ناردنی ئاگاداری — TCK</title>
+<style>
+:root{color-scheme:dark;--bg:#0a1124;--card:#121c36;--line:rgba(255,255,255,.1);--text:#e8eefc;--muted:#9fb0d0;--blue:#2f80ff;--green:#16a34a;--red:#e11d48}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font-family:"Sarkar Aljazeera","Segoe UI",Tahoma,sans-serif;line-height:1.7}
+main{max-width:620px;margin:0 auto;padding:20px 16px 60px}
+h1{font-size:21px;margin:6px 0 2px}p.sub{margin:0 0 18px;color:var(--muted);font-size:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;margin-bottom:16px}
+label{display:block;font-size:14px;color:var(--muted);margin:0 0 6px}
+input,textarea{width:100%;font:inherit;font-size:16px;color:var(--text);background:#0b142b;border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-bottom:12px}
+textarea{min-height:120px;resize:vertical}
+button{font:inherit;font-size:16px;border:0;border-radius:12px;padding:11px 20px;background:var(--blue);color:#fff;cursor:pointer}
+button:disabled{opacity:.5}
+.row{display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+.count{font-size:12px;color:var(--muted)}
+.err{color:#fda4af;font-size:14px;min-height:1.4em}
+.warn{background:rgba(245,158,11,.12);border-color:rgba(245,158,11,.35);color:#fcd34d;font-size:14px}
+.preview{background:#e9edf5;color:#111;border-radius:14px;padding:10px 12px;font-family:-apple-system,"Segoe UI",sans-serif;font-size:14px;direction:rtl}
+.preview b{display:block}.preview small{color:#555}
+ul{list-style:none;margin:0;padding:0}
+li{border-top:1px solid var(--line);padding:10px 0}li:first-child{border-top:0}
+li b{display:block}li .meta{font-size:12px;color:var(--muted);direction:ltr;text-align:right}
+li .ok{color:#86efac}li .bad{color:#fda4af}
+.toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:#111a33;border:1px solid var(--line);padding:10px 18px;border-radius:12px}
+.credit{color:#5d6d8f;font-size:11px;text-align:center;margin-top:30px}
+.anav{display:grid;grid-template-columns:1fr 1fr 1fr;gap:4px;padding:4px;background:var(--card);border:1px solid var(--line);border-radius:14px;margin-bottom:16px}
+.anav a{display:flex;align-items:center;justify-content:center;padding:10px 6px;border-radius:10px;color:var(--muted);font-weight:700;font-size:15px;text-decoration:none;white-space:nowrap}
+.anav a.on{background:var(--blue);color:#fff}
+</style></head><body><main>
+<nav class="anav"><a href="/admin">📋 ڕاپۆرتەکان</a><a href="/admin/cameras">🗺 کامێراکان</a><a href="/admin/notify" class="on">📣 ئاگاداری</a></nav>
+<h1>ناردنی ئاگاداری بۆ بەکارهێنەرانی TCK</h1>
+<p class="sub">وەک ئاگاداری (push) دەگاتە هەموو مۆبایلەکان، و لە ناو ئەپەکەشدا دەردەکەوێت.</p>
+
+<div class="card" id="login">
+  <label for="pin">وشەی نهێنیی بەڕێوەبردن (هەمان هی /admin)</label>
+  <input type="password" id="pin" autocomplete="current-password">
+  <div class="row"><button id="btnLogin">چوونەژوورەوە</button><span class="err" id="loginErr"></span></div>
+</div>
+
+<div id="app" hidden>
+  <div class="card warn" id="noPush" hidden>Firebase هێشتا نەبەستراوە: ئاگادارییەکە پاشەکەوت دەکرێت و لە ناو ئەپەکەدا دەردەکەوێت، بەڵام وەک push نانێردرێت.</div>
+  <div class="card">
+    <label for="title">سەردێڕ</label>
+    <input id="title" maxlength="80" placeholder="بۆ نموونە: کامێرای نوێ لە ڕێگای هەولێر–شەقڵاوە">
+    <label for="body">دەق</label>
+    <textarea id="body" maxlength="600" placeholder="ئەوەی دەتەوێت بەکارهێنەران بیزانن"></textarea>
+    <p class="count" id="count">0 / 600</p>
+    <label>پێشبینین</label>
+    <div class="preview"><b id="pvT">سەردێڕ</b><span id="pvB"></span><br><small>TCK · ئێستا</small></div>
+    <div class="row" style="margin-top:14px"><button id="btnSend">ناردن بۆ هەمووان</button><span class="err" id="sendErr"></span></div>
+  </div>
+  <div class="card"><label>ئاگادارییە نێردراوەکان</label><ul id="list"></ul></div>
+</div>
+<div class="toast" id="toast" hidden></div>
+<p class="credit">Design &amp; Development Hemn A.Muhammad</p>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+let pin = sessionStorage.getItem('kc_admin') || '';
+const esc = s => String(s ?? '').replace(/[&<>"]/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[m]));
+function toast(m) { const t = $('toast'); t.textContent = m; t.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => t.hidden = true, 3000); }
+async function call(method, body) {
+  const r = await fetch('/api/admin/notify', { method, headers: { 'content-type': 'application/json', 'x-admin-pin': pin }, body: body ? JSON.stringify(body) : undefined });
+  const d = await r.json().catch(() => ({}));
+  if (r.status === 401) { pin = ''; sessionStorage.removeItem('kc_admin'); $('app').hidden = true; $('login').hidden = false; throw new Error('auth'); }
+  if (!r.ok || d.error) throw new Error(d.error || r.status);
+  return d;
+}
+function draw(d) {
+  $('noPush').hidden = !!d.push;
+  $('list').innerHTML = d.notices.length ? d.notices.map(n => '<li><b>' + esc(n.title) + '</b>' + esc(n.body) +
+    '<div class="meta">' + esc(n.created_at) + ' UTC · <span class="' + (/^sent/.test(n.push || '') ? 'ok' : 'bad') + '">' + esc(n.push || '') + '</span></div></li>').join('')
+    : '<li class="meta">هێشتا هیچ نەنێردراوە</li>';
+}
+async function start() { draw(await call('GET')); $('login').hidden = true; $('app').hidden = false; }
+$('btnLogin').onclick = async () => {
+  const v = $('pin').value; if (v.length < 8) { $('loginErr').textContent = 'لانیکەم ٨ پیت'; return; }
+  pin = v; $('loginErr').textContent = '';
+  try { await start(); sessionStorage.setItem('kc_admin', pin); } catch (e) { $('loginErr').textContent = e.message === 'auth' ? 'وشەی نهێنی هەڵەیە' : 'هەڵە: ' + e.message; }
+};
+$('pin').addEventListener('keydown', e => { if (e.key === 'Enter') $('btnLogin').click(); });
+function pv() { $('pvT').textContent = $('title').value || 'سەردێڕ'; $('pvB').textContent = $('body').value; $('count').textContent = $('body').value.length + ' / 600'; }
+$('title').oninput = pv; $('body').oninput = pv;
+$('btnSend').onclick = async () => {
+  const title = $('title').value.trim(), body = $('body').value.trim();
+  if (!title) { $('sendErr').textContent = 'سەردێڕ بنووسە'; return; }
+  if (!confirm('ئەم ئاگادارییە بۆ هەموو بەکارهێنەرانی TCK بنێردرێت؟')) return;
+  $('btnSend').disabled = true; $('sendErr').textContent = '';
+  try {
+    const r = await call('POST', { title, body });
+    toast(/^sent/.test(r.push) ? 'نێردرا بۆ هەمووان ✓' : 'پاشەکەوت کرا — لە ناو ئەپەکەدا دەردەکەوێت');
+    $('title').value = ''; $('body').value = ''; pv(); draw(await call('GET'));
+  } catch (e) { if (e.message !== 'auth') $('sendErr').textContent = 'نەنێردرا: ' + e.message; }
+  $('btnSend').disabled = false;
+};
+if (pin) start().catch(() => {});
+</script></body></html>`;

@@ -1,17 +1,198 @@
 <!doctype html>
-<html lang="ckb" dir="rtl"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>کامێرا</title>
-<style>
-html,body{margin:0;height:100%;background:#0a1124;color:#e8eefc;font-family:-apple-system,"Segoe UI",Tahoma,sans-serif}
-.box{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:24px;text-align:center}
-h1{font-size:22px;margin:0}p{margin:0;color:#9fb0d0;line-height:1.7}
-button{font:inherit;font-size:18px;border:0;border-radius:16px;padding:14px 28px;background:#16a34a;color:#fff}
-small{position:fixed;bottom:18px;color:#5d6d8f;font-size:11px}
-</style></head><body><div class="box">
-<h1>ئینتەرنێت نییە</h1>
-<p>ئەپەکە پێویستی بە ئینتەرنێتە بۆ کردنەوەی یەکەم جار.<br>پەیوەندی ئینتەرنێت بپشکنە و دووبارە هەوڵ بدەرەوە.</p>
-<button onclick="location.href='https://camera.4chra.com/?app=ios'">دووبارە هەوڵ بدەرەوە</button>
-</div><small>Design &amp; Development Hemn A.Muhammad</small>
-<script>window.addEventListener('online',()=>location.href='https://camera.4chra.com/?app=ios');</script>
-</body></html>
+<html lang="ckb" dir="rtl" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="theme-color" content="#0a1124" id="themeColor">
+<meta name="description" content="ئاگادارکردنەوە پێش گەیشتن بە کامێراکانی خێرایی هاتووچۆ">
+<title>کامێراکانی هاتووچۆ</title>
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<script>
+  // apply the saved theme before first paint (no flash)
+  (function () {
+    var t = 'auto';
+    try { t = (JSON.parse(localStorage.getItem('kc_settings') || '{}').theme) || 'auto'; } catch (e) {}
+    if (t === 'auto') t = matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+    document.documentElement.dataset.theme = t;
+  })();
+</script>
+<link rel="preload" href="fonts/Oxygen-Regular.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/Oxygen-Bold.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="leaflet/leaflet.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="map"></div>
+
+<!-- top: speed gauge · status · speed-limit sign -->
+<header class="hud">
+  <div class="gauge" id="speedCard">
+    <svg viewBox="0 0 120 120" aria-hidden="true">
+      <circle class="g-track" cx="60" cy="60" r="52"/>
+      <circle class="g-arc" id="gaugeArc" cx="60" cy="60" r="52" pathLength="100"/>
+    </svg>
+    <div class="g-val"><b id="speed">0</b><span>km/h</span></div>
+  </div>
+
+  <div class="hud-mid">
+    <div class="pill">
+      <span class="dot" id="gpsDot"></span>
+      <span id="gpsText">ئامادەیە</span>
+    </div>
+    <button class="pill round" id="btnTheme" aria-label="گۆڕینی ڕووکار" title="تاریک / ڕووناک">
+      <svg class="i-moon" viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+      <svg class="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.5"/><path d="M12 1.5v2.5M12 20v2.5M4.6 4.6l1.8 1.8M17.6 17.6l1.8 1.8M1.5 12H4M20 12h2.5M4.6 19.4l1.8-1.8M17.6 6.4l1.8-1.8"/></svg>
+    </button>
+    <div class="sim-badge" id="simBadge" hidden>تاقیکردنەوە</div>
+  </div>
+
+  <div class="limit" id="limit" hidden><span id="limitVal"></span></div>
+</header>
+
+<button class="tap-sound" id="tapSound" hidden>
+  <svg viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/></svg>
+  <span>بۆ چالاککردنی دەنگ، یەک جار دەست لە شاشە بدە</span>
+</button>
+
+<!-- camera ahead -->
+<div class="alert" id="alert" hidden>
+  <div class="alert-ic">
+    <svg viewBox="0 0 24 24"><path d="M4 8h3l1.6-2.4A1.5 1.5 0 0 1 9.9 5h4.2a1.5 1.5 0 0 1 1.3.6L17 8h3a1.5 1.5 0 0 1 1.5 1.5v8A1.5 1.5 0 0 1 20 19H4a1.5 1.5 0 0 1-1.5-1.5v-8A1.5 1.5 0 0 1 4 8z"/><circle cx="12" cy="13.3" r="3.4"/></svg>
+  </div>
+  <div class="alert-body">
+    <div class="alert-title" id="alertTitle">کامێرای خێرایی لە پێشەوەیە</div>
+    <div class="alert-sub" id="alertSub"></div>
+    <div class="bar"><i id="alertBar"></i></div>
+  </div>
+  <div class="alert-dist" id="alertDist"></div>
+</div>
+
+<!-- average speed (point-to-point) -->
+<div class="avg" id="avg" hidden>
+  <div class="avg-head">
+    <span class="avg-label">تێکڕای خێرایی</span>
+    <span class="avg-num"><b id="avgVal">…</b><small>/ <span id="avgLim"></span> km/h</small></span>
+  </div>
+  <div class="avg-rest" id="avgRest"></div>
+</div>
+
+<!-- floating dock -->
+<nav class="dock">
+  <button id="btnStart" class="primary"></button>
+  <button id="btnCenter" class="icon" title="ناوەندکردن" aria-label="ناوەندکردن">
+    <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2.2" class="fill"/><path d="M12 1.5V5M12 19v3.5M1.5 12H5M19 12h3.5"/></svg>
+  </button>
+  <button id="btnAdd" class="icon" title="زیادکردنی کامێرا" aria-label="زیادکردنی کامێرا">
+    <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+  </button>
+  <button id="btnMenu" class="icon" title="ڕێکخستن" aria-label="ڕێکخستن">
+    <svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2.2"/><circle cx="10" cy="17" r="2.2"/></svg>
+  </button>
+</nav>
+
+<!-- settings -->
+<div class="sheet" id="menuSheet" hidden>
+  <div class="sheet-card">
+    <div class="grab"></div>
+    <h3>ڕێکخستنەکان</h3>
+
+    <div class="group">
+      <div class="row">
+        <span>ڕووکار</span>
+        <div class="seg" id="setTheme">
+          <button data-v="auto">خۆکار</button>
+          <button data-v="dark">تاریک</button>
+          <button data-v="light">ڕووناک</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="group">
+      <label class="row">مەودای ئاگادارکردنەوە
+        <select id="setDist">
+          <option value="300">300 م</option>
+          <option value="500">500 م</option>
+          <option value="700">700 م</option>
+          <option value="1000">1 کم</option>
+        </select>
+      </label>
+      <label class="row">ئاگادارم بکەرەوە ئەگەر زیاتر بووم لە
+        <select id="setMargin">
+          <option value="0">هەمان سنوور</option>
+          <option value="5">⁦+5 km/h⁩</option>
+          <option value="10">⁦+10 km/h⁩</option>
+        </select>
+      </label>
+    </div>
+
+    <div class="group">
+      <label class="row"><span>دەستپێکردنی خۆکار<small class="sub">کاتێک ئەپەکە دەکرێتەوە GPS دەست پێدەکات، و لە <bdi style="white-space:nowrap">40 km/h</bdi> ئاگادارکردنەوە چالاک دەبێت</small></span><input type="checkbox" class="switch" id="setAuto"></label>
+    </div>
+
+    <div class="group">
+      <label class="row"><span>دەنگ</span><input type="checkbox" class="switch" id="setSound"></label>
+      <label class="row"><span>لەرزین</span><input type="checkbox" class="switch" id="setVibrate"></label>
+      <label class="row" id="rowNotify"><span>ئاگادارکردنەوەی سیستەم</span><input type="checkbox" class="switch" id="setNotify"></label>
+      <label class="row" id="rowNews" hidden><span>هەواڵ و ئاگادارییەکانی TCK<small class="sub">کامێرای نوێ، گۆڕانکاری و ئاگاداری گرنگ</small></span><input type="checkbox" class="switch" id="setNews"></label>
+    </div>
+
+    <div class="btns">
+      <button id="btnSim">تاقیکردنەوەی شۆفێری</button>
+      <button id="btnInstall" class="primary" hidden>دابەزاندن وەک ئەپ</button>
+    </div>
+    <p class="hint" id="iosHint" hidden>بۆ دابەزاندن لە ئایفۆن: دوگمەی Share دابگرە، پاشان «Add to Home Screen».</p>
+    <p class="hint">تاقیکردنەوە: نزیکترین کامێرا لە ناوەڕاستی نەخشەکە هەڵدەبژێرێت و وا دەکات کە بە خێرایی زیاتر لە سنوور بەرەوی دەڕۆیت.</p>
+    <p class="hint warn web-only">با ئەپەکە لە کاتی شۆفێریدا لەسەر شاشە کراوە بێت. ئەگەر داخرا یان شاشە کوژایەوە، ئاگادارکردنەوە نانێرێت.</p>
+    <p class="hint"><b id="camCount">0</b> کامێرا · سەرچاوە: OpenStreetMap و بەکارهێنەران<br><span id="syncInfo"></span></p>
+    <p class="credit">Design &amp; Development Hemn A.Muhammad</p>
+    <button class="close" data-close>داخستن</button>
+  </div>
+</div>
+
+<!-- add camera -->
+<div class="sheet" id="addSheet" hidden>
+  <div class="sheet-card">
+    <div class="grab"></div>
+    <h3>زیادکردنی کامێرای نوێ</h3>
+    <p class="hint" id="addWhere"></p>
+    <div class="group">
+      <label class="row">خێرایی ڕێگەپێدراو
+        <select id="addSpeed">
+          <option value="">نازانم</option>
+          <option>40</option><option>50</option><option>60</option><option>70</option>
+          <option selected>80</option><option>90</option><option>100</option><option>110</option><option>120</option>
+        </select>
+      </label>
+      <label class="row">تێبینی
+        <input type="text" id="addNote" maxlength="200" placeholder="ئارەزوومەندانە">
+      </label>
+      <label class="row"><span>بینێرە بۆ هەمووان</span><input type="checkbox" class="switch" id="addShare" checked></label>
+    </div>
+    <p class="hint">ئەگەر بینێریت، دوای پەسەندکردن بۆ هەموو بەکارهێنەران دەردەکەوێت.</p>
+    <div class="btns">
+      <button id="btnAddSave" class="primary">پاشەکەوتکردن</button>
+      <button class="close" data-close>پاشگەزبوونەوە</button>
+    </div>
+  </div>
+</div>
+
+<!-- news from TCK (push notifications and /api/notices) -->
+<div class="sheet" id="newsSheet" hidden>
+  <div class="sheet-card">
+    <div class="grab"></div>
+    <h3 id="newsTitle"></h3>
+    <p class="news-body" id="newsBody"></p>
+    <p class="hint" id="newsDate"></p>
+    <div class="btns"><button class="primary" id="btnNewsOk">باشە</button></div>
+  </div>
+</div>
+
+<div class="toast" id="toast" hidden></div>
+
+<script src="leaflet/leaflet.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

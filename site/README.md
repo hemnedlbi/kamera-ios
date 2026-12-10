@@ -16,6 +16,15 @@ Cloudflare, so until 10 Dec 2026 its files existed nowhere else.
 - `/cameras.json`, `/admin/cameras` and `/api/admin/...` are served by the Worker **camera-admin**,
   whose source is `server/camera-admin/worker.js` in this repo.
 
+## The apps have their own copy
+
+Since 10 Dec 2026 the iPhone and Android apps no longer open camera.4chra.com: `www/` holds a
+copy of the page (index.html, app.js, style.css, fonts, icons, Leaflet) built into the app so it
+works without internet. `www/app.js` differs from the website's: server calls go to
+https://camera.4chra.com through native HTTP, camera lists, map tiles and offline reports are kept
+on the phone and synced when the internet is back, and it shows news from TCK (push).
+A change to the website's page must be made in `www/` too, and the apps rebuilt.
+
 ## Changing the website
 
 Do **not** deploy `public/` on its own with `wrangler pages deploy`: a new deployment without

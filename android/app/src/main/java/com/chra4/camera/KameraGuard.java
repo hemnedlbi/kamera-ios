@@ -16,6 +16,8 @@ import android.media.AudioAttributes;
 import android.media.AudioFocusRequest;
 import android.media.AudioManager;
 import android.media.MediaPlayer;
+import android.net.ConnectivityManager;
+import android.net.Network;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -113,6 +115,21 @@ public final class KameraGuard implements LocationListener {
         all.addAll(parseCams(readCache("cams_community.json")));
         cams = all;
         createChannel();
+        // whenever the phone gets internet (again), the camera lists are downloaded anew
+        try {
+            ConnectivityManager cm = (ConnectivityManager) ctx.getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm != null) cm.registerDefaultNetworkCallback(new ConnectivityManager.NetworkCallback() {
+                @Override public void onAvailable(Network n) { main.post(KameraGuard.this::networkAvailable); }
+            });
+        } catch (Exception ignored) { }
+    }
+
+    private long lastNetRefresh = 0;
+    /** Internet is there (again): update the camera lists (at most every 2 minutes). */
+    private void networkAvailable() {
+        if (System.currentTimeMillis() - lastNetRefresh < 120_000) return;
+        lastNetRefresh = System.currentTimeMillis();
+        refreshCams();
     }
 
     public boolean isVisible() { return visible; }

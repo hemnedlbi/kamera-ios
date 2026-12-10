@@ -1,0 +1,28 @@
+# Cloudflare Worker "camera-admin" (account hemn.edlbi2014) — deployed by
+# .github/workflows/deploy-camera-admin.yml when this folder changes on main.
+# Design & Development Hemn A.Muhammad
+name = "camera-admin"
+main = "worker.js"
+compatibility_date = "2026-11-01"
+account_id = "a4d01f6e3e0c07c7480c6d4a72b331de"
+workers_dev = true
+
+routes = [
+  { pattern = "camera.4chra.com/cameras.json", zone_name = "4chra.com" },
+  { pattern = "camera.4chra.com/admin", zone_name = "4chra.com" },
+  { pattern = "camera.4chra.com/admin/cameras*", zone_name = "4chra.com" },
+  { pattern = "camera.4chra.com/admin/notify*", zone_name = "4chra.com" },
+  { pattern = "camera.4chra.com/api/admin/cameras*", zone_name = "4chra.com" },
+  { pattern = "camera.4chra.com/api/admin/reports*", zone_name = "4chra.com" },
+  { pattern = "camera.4chra.com/api/admin/review", zone_name = "4chra.com" },
+  { pattern = "camera.4chra.com/api/admin/notify*", zone_name = "4chra.com" },
+  { pattern = "camera.4chra.com/api/notices*", zone_name = "4chra.com" },
+]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "camera-db"
+database_id = "2c60ca64-cacd-469b-acd5-8393c79e50a1"
+
+# Secret (set once in the Cloudflare dashboard, never in this file):
+#   FCM_SERVICE_ACCOUNT — JSON key of the Firebase service account, for push notifications

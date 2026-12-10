@@ -42,7 +42,7 @@ public class MainActivity extends BridgeActivity {
         wv.addJavascriptInterface(new KameraJs(getApplicationContext()), "KameraAndroid");
         if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
             try {
-                WebViewCompat.addDocumentStartJavaScript(wv, KameraGuard.HOOK_JS, Collections.singleton("https://camera.4chra.com"));
+                WebViewCompat.addDocumentStartJavaScript(wv, KameraGuard.HOOK_JS, new java.util.HashSet<>(java.util.Arrays.asList("https://localhost", "https://camera.4chra.com")));
             } catch (Exception ignored) {
                 // the page-loaded listener below still installs it
             }
