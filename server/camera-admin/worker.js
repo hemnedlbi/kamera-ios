@@ -648,6 +648,7 @@ li .ok{color:#86efac}li .bad{color:#fda4af}
 .anav{display:grid;grid-template-columns:1fr 1fr 1fr;gap:4px;padding:4px;background:var(--card);border:1px solid var(--line);border-radius:14px;margin-bottom:16px}
 .anav a{display:flex;align-items:center;justify-content:center;padding:10px 6px;border-radius:10px;color:var(--muted);font-weight:700;font-size:15px;text-decoration:none;white-space:nowrap}
 .anav a.on{background:var(--blue);color:#fff}
+#btnSend.arm{background:#f59e0b;color:#111}
 </style></head><body><main>
 <nav class="anav"><a href="/admin">📋 ڕاپۆرتەکان</a><a href="/admin/cameras">🗺 کامێراکان</a><a href="/admin/notify" class="on">📣 ئاگاداری</a></nav>
 <h1>ناردنی ئاگاداری بۆ بەکارهێنەرانی TCK</h1>
@@ -703,10 +704,17 @@ $('btnLogin').onclick = async () => {
 $('pin').addEventListener('keydown', e => { if (e.key === 'Enter') $('btnLogin').click(); });
 function pv() { $('pvT').textContent = $('title').value || 'سەردێڕ'; $('pvB').textContent = $('body').value; $('count').textContent = $('body').value.length + ' / 600'; }
 $('title').oninput = pv; $('body').oninput = pv;
+let sendArmed = false;
+function disarm() { clearTimeout(disarm.t); sendArmed = false; $('btnSend').textContent = 'ناردن بۆ هەمووان'; $('btnSend').classList.remove('arm'); }
 $('btnSend').onclick = async () => {
   const title = $('title').value.trim(), body = $('body').value.trim();
   if (!title) { $('sendErr').textContent = 'سەردێڕ بنووسە'; return; }
-  if (!confirm('ئەم ئاگادارییە بۆ هەموو بەکارهێنەرانی TCK بنێردرێت؟')) return;
+  // No confirm() dialog: some browsers (and in-app browsers) cancel it on their own. Tap twice instead.
+  if (!sendArmed) {
+    sendArmed = true; $('btnSend').textContent = 'دڵنیایت؟ دووبارە دابگرە بۆ ناردن'; $('btnSend').classList.add('arm');
+    clearTimeout(disarm.t); disarm.t = setTimeout(disarm, 6000); return;
+  }
+  disarm();
   $('btnSend').disabled = true; $('sendErr').textContent = '';
   try {
     const r = await call('POST', { title, body });
