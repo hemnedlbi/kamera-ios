@@ -24,6 +24,11 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
+          cache: gradle
+
+      # Maven Central rate-limits GitHub's runners (429): download from Google's mirror of it instead
+      - name: Use a Maven Central mirror
+        run: mkdir -p ~/.gradle/init.d && cp android/ci/maven-mirror.gradle ~/.gradle/init.d/
 
       - name: Install packages
         run: npm ci || npm install

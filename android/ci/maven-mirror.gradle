@@ -1,0 +1,18 @@
+// CI only (copied to ~/.gradle/init.d by build-android.yml).
+// Maven Central sometimes answers GitHub's runners with "429 Too Many Requests", which fails the build.
+// Send every Maven Central request (from the app and from all Capacitor plugins) to Google's mirror of it.
+def MIRROR = 'https://maven-central.storage-download.googleapis.com/maven2/'
+def useMirror = { RepositoryHandler repos ->
+    repos.withType(MavenArtifactRepository).configureEach { repo ->
+        def u = repo.url.toString()
+        if (u.contains('repo.maven.apache.org') || u.contains('repo1.maven.org')) repo.url = MIRROR
+    }
+}
+beforeSettings { settings ->
+    useMirror(settings.pluginManagement.repositories)
+    useMirror(settings.buildscript.repositories)
+}
+allprojects { project ->
+    useMirror(project.buildscript.repositories)
+    useMirror(project.repositories)
+}
