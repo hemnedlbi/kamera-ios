@@ -54,6 +54,8 @@ public class MainActivity extends BridgeActivity {
                 view.evaluateJavascript(pausedJs(!KameraGuard.get(view.getContext()).isVisible()), null);
                 String ui = uiJs(view.getContext());
                 if (ui != null) view.evaluateJavascript(ui, null);   // extra settings (alert voice, about)
+                String mapJs = asset(view.getContext(), "public/kg-map.js");
+                if (mapJs != null) view.evaluateJavascript(mapJs, null);   // two-finger turning, open on my location
             }
         });
     }
@@ -75,13 +77,20 @@ public class MainActivity extends BridgeActivity {
 
     /** www/kg-ui.js (shared with the iPhone app), copied by Capacitor into assets/public. */
     static String uiJs(Context c) {
-        try (java.io.InputStream in = c.getAssets().open("public/kg-ui.js")) {
+        String js = asset(c, "public/kg-ui.js");
+        if (js == null) return null;
+        String ver = "";
+        try { ver = c.getPackageManager().getPackageInfo(c.getPackageName(), 0).versionName; } catch (Exception ignored) { }
+        return "window.__kgApp={platform:'android',version:'" + ver + "'};\n" + js;
+    }
+
+    /** A text file from the app's assets (www/ is copied by Capacitor into assets/public). */
+    static String asset(Context c, String path) {
+        try (java.io.InputStream in = c.getAssets().open(path)) {
             java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
             byte[] buf = new byte[8192]; int n;
             while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
-            String ver = "";
-            try { ver = c.getPackageManager().getPackageInfo(c.getPackageName(), 0).versionName; } catch (Exception ignored) { }
-            return "window.__kgApp={platform:'android',version:'" + ver + "'};\n" + out.toString("UTF-8");
+            return out.toString("UTF-8");
         } catch (Exception e) {
             return null;
         }
