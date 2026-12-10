@@ -1,0 +1,15 @@
+admin.html	4735	cd38e7f65323
+admin.html	4735	cd38e7f65323
+admin.js	6018	a115a884fa69
+app.js	25629	409fb886538f
+cameras.json	12640	28ff3dd41534
+fonts/Oxygen-Bold.woff2	9848	5a9a18353bf5
+fonts/Oxygen-Regular.woff2	9716	f9bbbab3dcdf
+icons/icon-192.png	8466	9acf1a364c4e
+icons/icon-512.png	28050	ef48624fc2c6
+icons/maskable-512.png	21136	9d4552b42dad
+index.html	9482	968734db42ea
+index.html	9482	968734db42ea
+manifest.webmanifest	652	0b0427849783
+style.css	14469	47234b5acd9d
+sw.js	1923	268f8dcb2d47
