@@ -1,0 +1,36 @@
+name: Back up the website (camera.4chra.com)
+
+# camera.4chra.com was uploaded straight to Cloudflare Pages (project camera-4chra), so its files
+# existed only there. This copies the live files into site/public/ and commits any change.
+# Runs on a push to this file or the script, every Monday, or by hand.
+# Design & Development Hemn A.Muhammad
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 3 * * 1"
+  push:
+    paths:
+      - .github/workflows/site-backup.yml
+      - .github/scripts/site_backup.py
+
+permissions:
+  contents: write
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download the live site
+        run: |
+          rm -rf site/public
+          python3 .github/scripts/site_backup.py site/public
+      - name: Commit changes
+        run: |
+          git config user.name "TCK site backup"
+          git config user.email "actions@users.noreply.github.com"
+          git add site
+          if git diff --cached --quiet; then echo "No change on the website."; exit 0; fi
+          git commit -m "Website backup: camera.4chra.com ($(date -u +%Y-%m-%d))"
+          git push
