@@ -2,8 +2,9 @@
  TCK — map extras for the iPhone and Android apps (injected into camera.4chra.com, like kg-ui.js).
  Design & Development Hemn A.Muhammad
 
- 1. Turn the map with two fingers, like Google Maps. While the map is turned a compass button
-    shows where north is; tap it to turn the map back to north.
+ 1. Turn the map with two fingers, like Google Maps. The compass button shows where north is.
+    Tap it to turn the map with your driving direction (the road ahead is always up, like a
+    car navigator); tap again to put north back up. Turning the map by hand ends that mode.
  2. When the app opens, or comes back to the screen, the map goes straight to where you are
     and follows you again.
  3. iPhone: the speed number shows the phone's own GPS speed as soon as it changes
@@ -22,6 +23,9 @@
   var LAST = 'kg_last_pos';
   var rot = 0;                        // map rotation in degrees, clockwise = where north points on screen
   var lmap = null, box = null, compass = null;
+  var HEAD = 'kg_head_up';
+  var headUp = false;                 // the map turns with the driving direction
+  try { headUp = localStorage.getItem(HEAD) === '1'; } catch (e) {}
 
   function theMap() { try { return (window.L && typeof map !== 'undefined' && map instanceof L.Map) ? map : null; } catch (e) { return null; } }
   function state() { try { return typeof S !== 'undefined' ? S : null; } catch (e) { return null; } }
@@ -46,6 +50,7 @@
     '  box-shadow:var(--shadow,0 3px 10px rgba(0,0,0,.3));display:flex;align-items:center;justify-content:center;padding:0;',
     '  cursor:pointer;-webkit-tap-highlight-color:transparent}',
     '#kgCompass[hidden]{display:none}',
+    '#kgCompass.on{background:var(--blue,#2f80ff);color:#fff;border-color:transparent}',
     '#kgCompass svg{width:30px;height:30px;transform:rotate(var(--kg-rot,0deg))}'
   ].join('\n');
 
@@ -90,8 +95,29 @@
     var st = document.documentElement.style;
     st.setProperty('--kg-rot', r + 'deg');
     st.setProperty('--kg-unrot', (-r) + 'deg');
-    if (compass) compass.hidden = r === 0;
   }
+  function paintCompass() {
+    if (!compass) return;
+    compass.classList.toggle('on', headUp);
+    var t = headUp ? 'باکوور بکە بە سەرەوە' : 'نەخشە بە ئاراستەی ڕۆیشتن';
+    compass.title = t; compass.setAttribute('aria-label', t); compass.setAttribute('aria-pressed', headUp ? 'true' : 'false');
+  }
+  function setHeadUp(on, say) {
+    headUp = !!on;
+    try { localStorage.setItem(HEAD, headUp ? '1' : '0'); } catch (e) {}
+    paintCompass();
+    if (say) { try { if (typeof toast === 'function') toast(headUp ? 'نەخشەکە لەگەڵ ئاراستەی ڕۆیشتنت دەسووڕێتەوە' : 'باکوور لە سەرەوەیە', 2200); } catch (e) {} }
+  }
+  /** heading-up: ease the map towards the driving direction while it follows the car */
+  function headingLoop() {
+    setInterval(function () {
+      var s = state();
+      if (!headUp || g || !s || !s.follow || s.heading == null || !isFinite(s.heading)) return;
+      var d = ((-s.heading - rot + 540) % 360) - 180;
+      if (Math.abs(d) > 0.5) setRot(rot + d * 0.25);
+    }, 100);
+  }
+
   var anim = 0;
   function animateRot(to) {
     var from = rot, d = ((to - from + 540) % 360) - 180, t0 = 0, id = ++anim;
@@ -166,7 +192,7 @@
       f.x = e.clientX; f.y = e.clientY;
       var q = pair();
       if (!g.turned) {                                               // turning starts after 12°, so a pinch does not turn
-        if (Math.abs(angDiff(q.ang, g.a0)) > 12) { g.turned = true; g.a0 = q.ang; g.r0 = rot; }
+        if (Math.abs(angDiff(q.ang, g.a0)) > 12) { g.turned = true; g.a0 = q.ang; g.r0 = rot; if (headUp) setHeadUp(false); }
       } else setRot(g.r0 + angDiff(q.ang, g.a0));
       var z = g.d0 > 10 && q.d > 10 ? clampZoom(g.z0 + Math.log(q.d / g.d0) / Math.LN2) : lmap.getZoom();
       place(g.ll, q.x, q.y, z);                                      // what was under the fingers stays under them
@@ -308,11 +334,16 @@
     document.body.appendChild(attr);
 
     compass = document.createElement('button');
-    compass.id = 'kgCompass'; compass.type = 'button'; compass.hidden = true;
-    compass.setAttribute('aria-label', 'باکوور'); compass.title = 'گەڕانەوە بۆ باکوور';
+    compass.id = 'kgCompass'; compass.type = 'button';
     compass.innerHTML = NEEDLE;
-    compass.addEventListener('click', function () { animateRot(0); });
+    compass.addEventListener('click', function () {
+      if (headUp) { setHeadUp(false, true); animateRot(0); }          // heading-up -> north up
+      else if (rot !== 0) animateRot(0);                              // turned by hand -> north up
+      else { setHeadUp(true, true); anim++; focusMe(); }              // north up -> heading-up, back on the car
+    });
     document.body.appendChild(compass);
+    paintCompass();
+    headingLoop();
 
     // open on my location: the phone's last known position (native) or the last one seen here
     var s = state();
