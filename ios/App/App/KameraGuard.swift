@@ -48,6 +48,12 @@ class KameraBridgeViewController: CAPBridgeViewController {
         }
     }
 
+    /// The speed number on the map shows the phone's own GPS speed at once (kg-map.js); the page's
+    /// own reading is a little behind, and starts again from nothing after the app was in the background.
+    func showSpeed(_ kmh: Double) {
+        webView?.evaluateJavaScript(String(format: "window.__kgSpeed && window.__kgSpeed(%.1f);", kmh), completionHandler: nil)
+    }
+
     /// The app came back to the screen: move the map to the driver and follow again (kg-map.js).
     func focusMap(_ c: CLLocationCoordinate2D?) {
         let args = c.map { String(format: "%.6f,%.6f", $0.latitude, $0.longitude) } ?? ""
@@ -533,8 +539,14 @@ final class KameraGuard: NSObject, CLLocationManagerDelegate, AVAudioPlayerDeleg
             if d >= 12 && acc < 60 { heading = Self.bearing(p.lat, p.lon, lat, lon); prev = (lat, lon, ts) }
         } else { prev = (lat, lon, ts) }
         if loc.course >= 0, let kk = k, kk > 8 { heading = loc.course }
-        if let kk = k { kmh = kmh * 0.3 + kk * 0.7 }
+        // GPS (Doppler) speed is exact and has no delay when iOS says it is accurate: use it as it is.
+        // Only a speed worked out from two positions (no GPS speed) is smoothed.
+        if let kk = k {
+            if loc.speed >= 0 && loc.speedAccuracy >= 0 && loc.speedAccuracy < 1.5 { kmh = kk }
+            else { kmh = kmh * 0.3 + kk * 0.7 }
+        }
         if kmh < 1 { kmh = 0 }
+        if UIApplication.shared.applicationState == .active { KameraBridgeViewController.current?.showSpeed(kmh) }
         if !armed && kmh >= armAt { armed = true; announceArmed() }
 
         if let z = zone {

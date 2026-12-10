@@ -6,6 +6,8 @@
     shows where north is; tap it to turn the map back to north.
  2. When the app opens, or comes back to the screen, the map goes straight to where you are
     and follows you again.
+ 3. iPhone: the speed number shows the phone's own GPS speed as soon as it changes
+    (the native side calls window.__kgSpeed), instead of the page's slower reading.
 
  Leaflet cannot turn a map by itself, so the map element is made as large as the screen's
  diagonal, kept centred on the screen and turned with CSS. Panning, pinch-zoom, double-tap
@@ -242,6 +244,33 @@
     }, 5000);
   }
 
+  /* ---------- speed: the phone's own GPS speed (iPhone) ---------- */
+
+  var nat = null;                     // { v: km/h, t: when } from the native side
+  function speedEl() { return document.getElementById('speed'); }
+  function showNative() {
+    var el = speedEl(), s = state();
+    if (!el || !nat || (s && s.sim)) return;
+    var txt = String(Math.round(nat.v));
+    if (el.textContent !== txt) el.textContent = txt;
+  }
+  window.__kgSpeed = function (v) {
+    v = +v;
+    if (!isFinite(v) || v < 0) return;
+    var s = state();
+    if (s && s.sim) return;           // the test drive in the menu shows its own speed
+    nat = { v: v, t: Date.now() };
+    if (s) s.kmh = v;                 // the page's own alerts on screen use the same, up-to-date speed
+    showNative();
+  };
+  function watchSpeed() {
+    var el = speedEl();
+    if (!el || !window.MutationObserver) return;
+    // after each position the page writes its own reading; keep the phone's while it is fresh
+    new MutationObserver(function () { if (nat && Date.now() - nat.t < 3000) showNative(); })
+      .observe(el, { childList: true, characterData: true, subtree: true });
+  }
+
   /* ---------- set up ---------- */
 
   function setup() {
@@ -291,6 +320,7 @@
     if (start && !(s && s.pos)) lmap.setView(start, Math.max(lmap.getZoom(), 15), { animate: false });
     if (s) s.follow = true;
     rememberPosition();
+    watchSpeed();
     document.addEventListener('visibilitychange', function () {
       if (document.visibilityState === 'visible') focusMe();
     });
