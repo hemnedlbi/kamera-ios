@@ -50,6 +50,7 @@ while queue:
     name = p.lstrip("/") or "index.html"
     if name.endswith("/"): name += "index.html"
     if "." not in os.path.basename(name): name += ".html" if "html" in ctype else ""
+    if any(n == name for n, _, _ in saved): continue       # "/admin" and "/admin.html" are the same file
     dst = os.path.join(OUT, name)
     os.makedirs(os.path.dirname(dst) or ".", exist_ok=True)
     with open(dst, "wb") as f: f.write(body)
