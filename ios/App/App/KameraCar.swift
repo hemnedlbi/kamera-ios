@@ -74,6 +74,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     func templateApplicationScene(_ templateApplicationScene: CPTemplateApplicationScene,
                                   didConnect interfaceController: CPInterfaceController) {
         interface = interfaceController
+        KameraGuard.shared.carConnected()
         let t = CPInformationTemplate(title: "TCK", layout: .leading, items: [], actions: [])
         template = t
         draw()

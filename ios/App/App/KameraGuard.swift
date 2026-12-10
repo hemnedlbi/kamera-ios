@@ -22,19 +22,36 @@ import AVFoundation
 // MARK: - Bridge view controller that wires the page to KameraGuard
 
 class KameraBridgeViewController: CAPBridgeViewController {
+    /// The page's view controller, so KameraGuard can show the driver's position when the app opens.
+    static weak var current: KameraBridgeViewController?
+
     override func capacitorDidLoad() {
         super.capacitorDidLoad()
+        Self.current = self
         guard let ucc = webView?.configuration.userContentController else { return }
         ucc.add(KameraMessageProxy(), name: "kameraGuard")
         ucc.addUserScript(WKUserScript(source: KameraGuard.hookJS, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
-        // extra settings (alert voice, about/share/rate) — www/kg-ui.js, shared with Android
-        if let url = Bundle.main.url(forResource: "kg-ui", withExtension: "js", subdirectory: "public"),
-           let js = try? String(contentsOf: url, encoding: .utf8) {
-            let info = Bundle.main.infoDictionary
-            let ver = "\(info?["CFBundleShortVersionString"] as? String ?? "") (\(info?["CFBundleVersion"] as? String ?? ""))"
-            let prefix = "window.__kgApp={platform:'ios',version:'\(ver)'};\n"
-            ucc.addUserScript(WKUserScript(source: prefix + js, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+        // extra settings (alert voice, about/share/rate) — www/kg-ui.js — and map extras
+        // (two-finger turning, open on my location) — www/kg-map.js; both shared with Android
+        let info = Bundle.main.infoDictionary
+        let ver = "\(info?["CFBundleShortVersionString"] as? String ?? "") (\(info?["CFBundleVersion"] as? String ?? ""))"
+        var app = "window.__kgApp={platform:'ios',version:'\(ver)'"
+        if let c = KameraGuard.shared.lastKnown {     // the map opens where the phone is, not in Erbil
+            app += String(format: ",last:[%.6f,%.6f]", c.latitude, c.longitude)
         }
+        ucc.addUserScript(WKUserScript(source: app + "};", injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+        for name in ["kg-ui", "kg-map"] {           // separate scripts: an error in one never stops the other
+            if let url = Bundle.main.url(forResource: name, withExtension: "js", subdirectory: "public"),
+               let src = try? String(contentsOf: url, encoding: .utf8) {
+                ucc.addUserScript(WKUserScript(source: src, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+            }
+        }
+    }
+
+    /// The app came back to the screen: move the map to the driver and follow again (kg-map.js).
+    func focusMap(_ c: CLLocationCoordinate2D?) {
+        let args = c.map { String(format: "%.6f,%.6f", $0.latitude, $0.longitude) } ?? ""
+        webView?.evaluateJavaScript("window.__kgFocus && window.__kgFocus(\(args));", completionHandler: nil)
     }
 }
 
@@ -232,6 +249,8 @@ final class KameraGuard: NSObject, CLLocationManagerDelegate, AVAudioPlayerDeleg
     /// (its auto-start sends "start"), so the page and the alerts never disagree.
     /// Alerts stay "on" (kEnabled) until the person presses Stop in the page.
     @objc private func appDidBecomeActive() {
+        // the map goes straight to where the phone is and follows it again
+        KameraBridgeViewController.current?.focusMap(lastKnown)
         // GPS was asleep while parked and the person opened the app: wake it at once
         if running && sleeping { wake() }
         // started from the car: keep alerts running when the phone app is opened
@@ -338,6 +357,18 @@ final class KameraGuard: NSObject, CLLocationManagerDelegate, AVAudioPlayerDeleg
 
     /// True while camera alerts are on (the person has not pressed Stop).
     var isEnabled: Bool { UserDefaults.standard.bool(forKey: Self.kEnabled) }
+
+    /// The phone's latest known position (for opening the map where the driver is).
+    var lastKnown: CLLocationCoordinate2D? {
+        let st = lm.authorizationStatus
+        guard st == .authorizedAlways || st == .authorizedWhenInUse else { return nil }
+        return (lastFix ?? lm.location)?.coordinate
+    }
+
+    /// TCK was opened on the car screen: driving is about to start, so a parked-car GPS sleep ends now.
+    func carConnected() {
+        if running && sleeping { wake() }
+    }
 
     /// The person swiped the app away: iOS may not relaunch it, so say clearly that alerts stopped.
     func appWillTerminate() {
@@ -624,6 +655,7 @@ final class KameraGuard: NSObject, CLLocationManagerDelegate, AVAudioPlayerDeleg
     @discardableResult
     private func playSound(_ name: String, force: Bool = false) -> Bool {
         guard soundOn || force, let url = Self.soundURL(name) else { return false }
+        player?.stop()            // a new alert replaces one still playing
         do {
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.playback, mode: .default, options: [.duckOthers])
@@ -632,16 +664,30 @@ final class KameraGuard: NSObject, CLLocationManagerDelegate, AVAudioPlayerDeleg
             p.delegate = self
             p.volume = 1
             p.prepareToPlay()
-            guard p.play() else { return false }
+            guard p.play() else { releaseAudio(); return false }
             player = p
             return true
         } catch {
+            releaseAudio()
             return false
         }
     }
 
-    func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+    /// Give the sound back to other apps (music, calls, navigation) as soon as an alert is over,
+    /// also when it could not play, so they are never left turned down.
+    private func releaseAudio() {
+        player = nil
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
+
+    func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+        guard player === self.player else { return }
+        releaseAudio()
+    }
+
+    func audioPlayerDecodeErrorDidOccur(_ player: AVAudioPlayer, error: Error?) {
+        guard player === self.player else { return }
+        releaseAudio()
     }
 
     /// Notification sounds must sit in Library/Sounds (or the bundle root) — copy them there once.
