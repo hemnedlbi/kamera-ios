@@ -149,19 +149,26 @@ public final class KameraGuard implements LocationListener {
     /** True when the person turned camera alerts on and has not pressed Stop. */
     public static boolean isEnabled(Context c) { return prefs(c).getBoolean(K_ON, false); }
 
-    /** Started by KameraService after a restart (the person tapped the notification): alerts run without the page. */
+    /** The last settings and the user's own cameras, as the page last sent them. */
+    private void loadSavedSettings() {
+        SharedPreferences p = prefs(ctx);
+        try {
+            JSONObject msg = new JSONObject();
+            String st = p.getString(K_SETTINGS, null), uc = p.getString(K_USER, null);
+            if (st != null) msg.put("settings", new JSONObject(st));
+            if (uc != null) msg.put("userCams", new JSONArray(uc));
+            apply(msg);
+        } catch (Exception ignored) { }
+    }
+
+    /** Started by KameraService after a restart (the person tapped the notification) or by a
+     *  camera geofence (KameraFenceReceiver): alerts run without the page. */
     public void resumeFromPrefs() {
         main.post(() -> {
             if (running) return;
             SharedPreferences p = prefs(ctx);
             if (!p.getBoolean(K_ON, false)) { KameraService.stop(ctx); return; }
-            try {
-                JSONObject msg = new JSONObject();
-                String st = p.getString(K_SETTINGS, null), uc = p.getString(K_USER, null);
-                if (st != null) msg.put("settings", new JSONObject(st));
-                if (uc != null) msg.put("userCams", new JSONArray(uc));
-                apply(msg);
-            } catch (Exception ignored) { }
+            loadSavedSettings();
             visible = false;      // the app is not on screen: the native side sounds the alerts
             resetDrive();
             armed = false;        // alerts arm at 40 km/h, like auto-start in the page
@@ -198,6 +205,7 @@ public final class KameraGuard implements LocationListener {
         armed = msg.optBoolean("armed", false);
         running = true;
         prefs(ctx).edit().putBoolean(K_ON, true).apply();
+        fencesDirty = true;
         refreshCams();
         startLocationIfAllowed();
     }
@@ -208,7 +216,62 @@ public final class KameraGuard implements LocationListener {
         main.removeCallbacks(permissionRetry);
         if (listening) { try { lm.removeUpdates(this); } catch (Exception ignored) { } listening = false; }
         KameraService.stop(ctx);
+        KameraFences.clear(ctx);     // Stop means no alerts at all, also not near a camera
+        hasFence = false;
         resetDrive();
+    }
+
+    // ---------------------------------------------------------------- camera geofences (KameraFences)
+
+    private boolean fencesDirty = true;
+    private boolean hasFence = false;
+    private boolean fencesAllowed = false;
+    private double fenceLat, fenceLon;
+
+    /** Watch circles around the cameras nearest to (lat, lon). Main thread. */
+    void updateFences(double lat, double lon) {
+        if (!running) loadSavedSettings();   // woken by a geofence: the user's own cameras and alert distance
+        fencesDirty = false;
+        fenceLat = lat; fenceLon = lon; hasFence = true;
+        KameraFences.update(ctx, lat, lon, allCams(), alertDist);
+    }
+
+    /** From every GPS position (cheap): pick the nearest cameras again after 2 km of driving,
+     *  or when the camera list, the user's own cameras or the alert distance changed. */
+    private void maybeUpdateFences(double lat, double lon) {
+        if (!KameraFences.allowed(ctx)) return;
+        if (fencesDirty || !hasFence || dist(fenceLat, fenceLon, lat, lon) > 2000) updateFences(lat, lon);
+    }
+
+    /** The app came back to the screen: if "Allow all the time" was just given, register the circles. */
+    void permissionMaybeChanged() {
+        boolean now = KameraFences.allowed(ctx);
+        if (now != fencesAllowed) { fencesAllowed = now; fencesDirty = true; }
+    }
+
+    /** After a restart Android forgets all geofences: watch the cameras around the last known spot again. */
+    @SuppressLint("MissingPermission")
+    void restoreFences() {
+        if (!isEnabled(ctx) || !KameraFences.allowed(ctx)) return;
+        double[] at = null;
+        try {
+            Location best = null;
+            for (String p : lm.getProviders(true)) {
+                Location l = lm.getLastKnownLocation(p);
+                if (l != null && (best == null || l.getTime() > best.getTime())) best = l;
+            }
+            if (best != null) at = new double[] { best.getLatitude(), best.getLongitude() };
+        } catch (Exception ignored) { }
+        if (at == null) at = KameraFences.lastCenter(ctx);
+        if (at != null) updateFences(at[0], at[1]);
+    }
+
+    /** A geofence fired (KameraFenceReceiver): switch the alerts back on if Android had stopped them. */
+    void wakeFromFence(boolean nearCamera) {
+        if (running && listening) return;        // already watching the road
+        if (!KameraService.resume(ctx, nearCamera) && nearCamera) {
+            BootReceiver.notifyResume(ctx, ctx.getString(R.string.kamera_fence_title), ctx.getString(R.string.kamera_fence_text));
+        }
     }
 
     private void apply(JSONObject msg) {
@@ -221,9 +284,11 @@ public final class KameraGuard implements LocationListener {
             if ("voice".equals(vm) || "beep".equals(vm)) voiceMode = vm;
             if (s.has("vibrate")) vibrateOn = s.optBoolean("vibrate", true);
             prefs(ctx).edit().putString(K_SETTINGS, s.toString()).apply();
+            fencesDirty = true;      // the alert distance sets the size of the camera circles
         }
         JSONArray u = msg.optJSONArray("userCams");
         if (u != null) {
+            fencesDirty = true;
             userCams = parseCamList(u);
             prefs(ctx).edit().putString(K_USER, u.toString()).apply();
         }
@@ -300,7 +365,7 @@ public final class KameraGuard implements LocationListener {
             if (official == null && community == null) return;
             List<Cam> all = new ArrayList<>(parseCams(official != null ? official : readCache("cams_official.json")));
             all.addAll(parseCams(community != null ? community : readCache("cams_community.json")));
-            main.post(() -> cams = all);
+            main.post(() -> { cams = all; fencesDirty = true; });   // new cameras: watch the nearest ones again
         }).start();
     }
 
@@ -338,7 +403,7 @@ public final class KameraGuard implements LocationListener {
 
     private static final double RAD = Math.PI / 180;
 
-    private static double dist(double a, double b, double c, double d) {
+    static double dist(double a, double b, double c, double d) {
         double dLat = (c - a) * RAD, dLon = (d - b) * RAD;
         double x = Math.pow(Math.sin(dLat / 2), 2) + Math.cos(a * RAD) * Math.cos(c * RAD) * Math.pow(Math.sin(dLon / 2), 2);
         return 2 * 6371000 * Math.asin(Math.min(1, Math.sqrt(x)));
@@ -391,6 +456,7 @@ public final class KameraGuard implements LocationListener {
             if (zone.dist > 8000 || ts - zone.t0 > 15 * 60 * 1000L) zone = null;
         }
         processCams(lat, lon, ts);
+        if (acc < 100) maybeUpdateFences(lat, lon);
     }
 
     private void markGroup(Cam c, Rec rec) {

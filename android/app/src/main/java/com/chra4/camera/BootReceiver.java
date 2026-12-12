@@ -31,6 +31,15 @@ public class BootReceiver extends BroadcastReceiver {
         String a = intent != null ? intent.getAction() : null;
         if (!Intent.ACTION_BOOT_COMPLETED.equals(a) && !Intent.ACTION_MY_PACKAGE_REPLACED.equals(a)) return;
         if (!KameraGuard.isEnabled(c)) return;
+        // Android forgets geofences on a restart: watch the nearest cameras again, so alerts come
+        // back by themselves near a camera even without the tap below (KameraFences)
+        KameraGuard.get(c).restoreFences();
+        notifyResume(c, c.getString(R.string.kamera_resume_title), c.getString(R.string.kamera_resume_text));
+    }
+
+    /** One notification whose tap starts KameraService directly (no need to open the app). */
+    @SuppressLint("MissingPermission")
+    static void notifyResume(Context c, String title, String text) {
         if (!NotificationManagerCompat.from(c).areNotificationsEnabled()) return;
 
         if (Build.VERSION.SDK_INT >= 26) {
@@ -46,9 +55,9 @@ public class BootReceiver extends BroadcastReceiver {
         NotificationCompat.Builder b = new NotificationCompat.Builder(c, CHANNEL)
                 .setSmallIcon(R.drawable.ic_stat_kamera)
                 .setColor(0xFF16A34A)
-                .setContentTitle(c.getString(R.string.kamera_resume_title))
-                .setContentText(c.getString(R.string.kamera_resume_text))
-                .setStyle(new NotificationCompat.BigTextStyle().bigText(c.getString(R.string.kamera_resume_text)))
+                .setContentTitle(title)
+                .setContentText(text)
+                .setStyle(new NotificationCompat.BigTextStyle().bigText(text))
                 .setPriority(NotificationCompat.PRIORITY_DEFAULT)
                 .setCategory(NotificationCompat.CATEGORY_REMINDER)
                 .setAutoCancel(true)

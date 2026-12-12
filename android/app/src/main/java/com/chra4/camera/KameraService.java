@@ -27,6 +27,8 @@ import androidx.core.content.ContextCompat;
 public class KameraService extends Service {
 
     static final String ACTION_RESUME = "com.chra4.camera.RESUME";
+    /** Started by a camera geofence (KameraFenceReceiver), not by a tap. */
+    static final String EXTRA_FENCE_CAMERA = "fenceCamera";
     private static final String CHANNEL = "kamera_service";
     private static final int NOTE_ID = 77;
 
@@ -37,7 +39,11 @@ public class KameraService extends Service {
             if (Build.VERSION.SDK_INT >= 29) startForeground(NOTE_ID, build(this), ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION);
             else startForeground(NOTE_ID, build(this));
         } catch (Exception e) {
-            // not allowed right now (e.g. location permission missing): give up quietly
+            // not allowed right now (e.g. location permission missing): give up quietly —
+            // except near a camera, where one tap on a notification turns the alerts on
+            if (intent != null && intent.getBooleanExtra(EXTRA_FENCE_CAMERA, false)) {
+                BootReceiver.notifyResume(this, getString(R.string.kamera_fence_title), getString(R.string.kamera_fence_text));
+            }
             stopSelf();
             return START_NOT_STICKY;
         }
@@ -57,6 +63,17 @@ public class KameraService extends Service {
             ContextCompat.startForegroundService(c, new Intent(c, KameraService.class));
         } catch (Exception ignored) {
             // started from the background: KameraGuard tries again when the app is on screen
+        }
+    }
+
+    /** From a geofence event: Android allows starting the location service then, even with the app closed. */
+    static boolean resume(Context c, boolean nearCamera) {
+        try {
+            Intent i = new Intent(c, KameraService.class).setAction(ACTION_RESUME).putExtra(EXTRA_FENCE_CAMERA, nearCamera);
+            ContextCompat.startForegroundService(c, i);
+            return true;
+        } catch (Exception e) {
+            return false;
         }
     }
 

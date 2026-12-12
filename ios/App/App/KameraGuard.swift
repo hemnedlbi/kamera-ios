@@ -140,6 +140,17 @@ final class KameraGuard: NSObject, CLLocationManagerDelegate, AVAudioPlayerDeleg
     private let netMonitor = NWPathMonitor()
     private var lastNetRefresh = Date.distantPast
 
+    /// Camera geofences: iOS itself watches circles around the nearest cameras (almost no battery).
+    /// Entering one wakes TCK in the background (also after a phone restart, or when iOS had
+    /// closed it), GPS comes on and the normal camera alert follows. iOS allows 20 circles per
+    /// app: 1 is the parked-car circle, 1 the "area" circle (leaving it means the next nearest
+    /// cameras must be picked), 18 are cameras.
+    private static let camRegionPrefix = "kg.cam."
+    private static let areaRegionId = "kg.area"
+    private static let maxCamRegions = 18
+    private var fenceCenter: CLLocation?
+    private var fencesDirty = true
+
     private override init() {
         super.init()
         lm.delegate = self
@@ -208,6 +219,7 @@ final class KameraGuard: NSObject, CLLocationManagerDelegate, AVAudioPlayerDeleg
         lm.stopUpdatingLocation()
         lm.stopMonitoringSignificantLocationChanges()
         stopWakeRegion()
+        stopCamFences()
         stopIdleTimer()
         endBackgroundSession()
         KameraLive.end()
@@ -223,8 +235,10 @@ final class KameraGuard: NSObject, CLLocationManagerDelegate, AVAudioPlayerDeleg
             if let v = s["sound"] as? Bool { soundOn = v }
             if let v = s["voice"] as? String, v == "voice" || v == "beep" { setVoiceMode(v) }
             if let d = try? JSONSerialization.data(withJSONObject: s) { UserDefaults.standard.set(d, forKey: Self.kSettings) }
+            fencesDirty = true       // the alert distance sets the size of the camera circles
         }
         if let u = msg["userCams"] as? [[String: Any]] {
+            fencesDirty = true
             userCams = Self.parseCamList(u)
             if let d = try? JSONSerialization.data(withJSONObject: u) { UserDefaults.standard.set(d, forKey: Self.kUserCams) }
         }
@@ -351,9 +365,102 @@ final class KameraGuard: NSObject, CLLocationManagerDelegate, AVAudioPlayerDeleg
     }
 
     func locationManager(_ manager: CLLocationManager, didExitRegion region: CLRegion) {
-        guard region.identifier == Self.wakeRegionId else { return }
+        let isArea = region.identifier == Self.areaRegionId
+        guard region.identifier == Self.wakeRegionId || isArea else { return }
         if !running { resumeIfEnabled() }       // iOS relaunched the app for the geofence
         if sleeping { wake() }
+        // left the area: unwatched cameras may be ahead, so watch the ones nearest to here instead
+        if isArea {
+            fencesDirty = true
+            if let here = manager.location { updateCamFences(here) }
+        }
+    }
+
+    /// The car entered the circle around a camera: iOS woke (or relaunched) TCK, even if it was
+    /// not open. Start GPS; the normal alert (with direction and speed limit) follows.
+    func locationManager(_ manager: CLLocationManager, didEnterRegion region: CLRegion) {
+        guard region.identifier.hasPrefix(Self.camRegionPrefix) else { return }
+        if !running { resumeIfEnabled() }
+        if sleeping { wake() }
+    }
+
+    func locationManager(_ manager: CLLocationManager, monitoringDidFailFor region: CLRegion?, withError error: Error) {
+        guard let id = region?.identifier, id.hasPrefix(Self.camRegionPrefix) || id == Self.areaRegionId else { return }
+        fencesDirty = true          // try again with the next GPS position
+    }
+
+    // MARK: camera geofences (wake TCK near a camera, even when it is not open)
+
+    /// Circle size: a little more than the alert distance, so GPS is on and has a good fix
+    /// before the normal alert point. iOS notices a circle late by a few hundred metres at times.
+    private var fenceRadius: CLLocationDistance {
+        min(max(alertDist + 500, 1000), 2000, lm.maximumRegionMonitoringDistance)
+    }
+
+    /// Circles need "Always" with precise location, and only while alerts are on (not after Stop).
+    private var canUseFences: Bool {
+        isEnabled && lm.authorizationStatus == .authorizedAlways && lm.accuracyAuthorization == .fullAccuracy
+            && CLLocationManager.isMonitoringAvailable(for: CLCircularRegion.self)
+    }
+
+    /// Watch the cameras nearest to `here` (circles that are already right are left alone).
+    private func updateCamFences(_ here: CLLocation) {
+        guard canUseFences else { stopCamFences(); return }
+        let r = fenceRadius
+        let lat = here.coordinate.latitude, lon = here.coordinate.longitude
+        let sorted: [(cam: Cam, d: Double)] = allCams.map { (cam: $0, d: Self.dist(lat, lon, $0.lat, $0.lon)) }.sorted { $0.d < $1.d }
+        var picked: [(cam: Cam, d: Double)] = []
+        for item in sorted {
+            if picked.count >= Self.maxCamRegions { break }
+            // cameras at the same spot (one per direction) share one circle
+            if picked.contains(where: { Self.dist($0.cam.lat, $0.cam.lon, item.cam.lat, item.cam.lon) < 150 }) { continue }
+            picked.append(item)
+        }
+        let wanted = Dictionary(picked.map { (Self.camRegionPrefix + $0.cam.id, $0.cam) }, uniquingKeysWith: { a, _ in a })
+
+        var kept = Set<String>()
+        for region in lm.monitoredRegions where region.identifier.hasPrefix(Self.camRegionPrefix) {
+            if let c = wanted[region.identifier], let circle = region as? CLCircularRegion, abs(circle.radius - r) < 1,
+               Self.dist(circle.center.latitude, circle.center.longitude, c.lat, c.lon) < 5 {
+                kept.insert(region.identifier)
+            } else {
+                lm.stopMonitoring(for: region)
+            }
+        }
+        for (id, c) in wanted where !kept.contains(id) {
+            let circle = CLCircularRegion(center: CLLocationCoordinate2D(latitude: c.lat, longitude: c.lon), radius: r, identifier: id)
+            circle.notifyOnEntry = true
+            circle.notifyOnExit = false
+            lm.startMonitoring(for: circle)
+        }
+
+        // the "area" circle around here: every camera that is not watched lies beyond it
+        let farthest = picked.last?.d ?? 0
+        let areaR: CLLocationDistance = picked.count < Self.maxCamRegions ? 3000 : min(max(farthest - r, 1000), 3000)
+        for region in lm.monitoredRegions where region.identifier == Self.areaRegionId { lm.stopMonitoring(for: region) }
+        let area = CLCircularRegion(center: here.coordinate, radius: min(areaR, lm.maximumRegionMonitoringDistance),
+                                    identifier: Self.areaRegionId)
+        area.notifyOnEntry = false
+        area.notifyOnExit = true
+        lm.startMonitoring(for: area)
+        fenceCenter = here
+        fencesDirty = false
+    }
+
+    private func stopCamFences() {
+        for region in lm.monitoredRegions
+        where region.identifier.hasPrefix(Self.camRegionPrefix) || region.identifier == Self.areaRegionId {
+            lm.stopMonitoring(for: region)
+        }
+        fenceCenter = nil
+    }
+
+    /// Checked with every GPS position (cheap): pick the nearest cameras again after 2 km of
+    /// driving, or when the camera list, the user's own cameras or the alert distance changed.
+    private func maybeUpdateCamFences(_ loc: CLLocation) {
+        guard canUseFences else { return }
+        let moved = fenceCenter.map { loc.distance(from: $0) } ?? .infinity
+        if fencesDirty || moved > 2000 { updateCamFences(loc) }
     }
 
     // MARK: voice alerts
@@ -450,6 +557,11 @@ final class KameraGuard: NSObject, CLLocationManagerDelegate, AVAudioPlayerDeleg
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
         askAlwaysIfNeeded()
         startLocationIfAllowed()
+        // camera circles only work with "Always" + precise location; they come back with the next GPS position
+        if manager.authorizationStatus != .authorizedAlways || manager.accuracyAuthorization != .fullAccuracy {
+            if fenceCenter != nil { stopCamFences() }
+        }
+        fencesDirty = true
     }
 
     /// Background alerts, the parked-car geofence and relaunch after a restart all need
@@ -493,6 +605,9 @@ final class KameraGuard: NSObject, CLLocationManagerDelegate, AVAudioPlayerDeleg
             guard let self = self, official != nil || community != nil else { return }
             self.cams = Self.parseCams(official ?? (try? Data(contentsOf: Self.cacheURL("cams_official.json"))))
                       + Self.parseCams(community ?? (try? Data(contentsOf: Self.cacheURL("cams_community.json"))))
+            // new cameras: watch the nearest ones again
+            self.fencesDirty = true
+            if self.running, let f = self.lastFix { self.maybeUpdateCamFences(f) }
         }
     }
 
@@ -549,6 +664,7 @@ final class KameraGuard: NSObject, CLLocationManagerDelegate, AVAudioPlayerDeleg
             lastFix = loc
             onPosition(loc)
         }
+        if let f = lastFix, Date().timeIntervalSince(f.timestamp) < 120 { maybeUpdateCamFences(f) }
         // smart GPS: while the app is not on screen, pause precise GPS when parked to save battery
         if !sleeping {
             if kmh >= 10 || UIApplication.shared.applicationState == .active { lastMoving = Date() }
