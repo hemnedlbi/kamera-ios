@@ -191,7 +191,7 @@ public final class KameraGuard implements LocationListener {
                 else if ("settings".equals(cmd)) apply(msg);
                 else if ("voice".equals(cmd)) {
                     String v = msg.optString("voice");
-                    if ("voice".equals(v) || "beep".equals(v)) voiceMode = v;
+                    if ("voice".equals(v) || "female".equals(v) || "beep".equals(v)) voiceMode = v;
                 }
                 else if ("preview".equals(cmd)) preview(msg.optString("voice", voiceMode));
                 else if ("share".equals(cmd)) share();
@@ -337,7 +337,7 @@ public final class KameraGuard implements LocationListener {
             v = s.optDouble("margin", Double.NaN); if (!Double.isNaN(v) && v >= 0) margin = v;
             if (s.has("sound")) soundOn = s.optBoolean("sound", true);
             String vm = s.optString("voice", "");
-            if ("voice".equals(vm) || "beep".equals(vm)) voiceMode = vm;
+            if ("voice".equals(vm) || "female".equals(vm) || "beep".equals(vm)) voiceMode = vm;
             if (s.has("vibrate")) vibrateOn = s.optBoolean("vibrate", true);
             prefs(ctx).edit().putString(K_SETTINGS, s.toString()).apply();
             fencesDirty = true;      // the alert distance sets the size of the camera circles
@@ -653,13 +653,15 @@ public final class KameraGuard implements LocationListener {
      *  there is a recording for it), otherwise the tone. Missing recordings fall back to the tone. */
     private int soundRes(String kind, Integer limit) {
         int tone = "urgent".equals(kind) ? R.raw.urgent : "avg".equals(kind) ? R.raw.avg : R.raw.warn;
-        if (!"voice".equals(voiceMode)) return tone;
+        // "voice" = man's voice (v_* files), "female" = woman's voice (f_* files), "beep" = tones
+        String p = "voice".equals(voiceMode) ? "v_" : "female".equals(voiceMode) ? "f_" : null;
+        if (p == null) return tone;
         String pkg = ctx.getPackageName();
         if ("warn".equals(kind) && limit != null) {
-            int id = ctx.getResources().getIdentifier("v_warn_" + limit, "raw", pkg);
+            int id = ctx.getResources().getIdentifier(p + "warn_" + limit, "raw", pkg);
             if (id != 0) return id;
         }
-        int id = ctx.getResources().getIdentifier("v_" + kind, "raw", pkg);
+        int id = ctx.getResources().getIdentifier(p + kind, "raw", pkg);
         return id != 0 ? id : tone;
     }
 

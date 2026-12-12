@@ -83,7 +83,7 @@ final class KameraMessageProxy: NSObject, WKScriptMessageHandler {
             case "start": KameraGuard.shared.start(body)
             case "stop": KameraGuard.shared.stop()
             case "settings": KameraGuard.shared.apply(body)
-            case "voice": if let v = body["voice"] as? String, v == "voice" || v == "beep" { KameraGuard.shared.setVoiceMode(v) }
+            case "voice": if let v = body["voice"] as? String, ["voice", "female", "beep"].contains(v) { KameraGuard.shared.setVoiceMode(v) }
             case "preview": KameraGuard.shared.preview(body["voice"] as? String)
             case "share": KameraApp.share()
             case "rate": KameraApp.rate()
@@ -595,17 +595,28 @@ final class KameraGuard: NSObject, CLLocationManagerDelegate, AVAudioPlayerDeleg
     /// "Listen" button in the settings: plays a sample alert in the chosen mode (even if sound is off).
     func preview(_ v: String?) {
         let mode = v ?? voiceMode
-        let name = mode == "voice" ? (Self.soundURL("v_warn_60") != nil ? "v_warn_60" : "v_warn") : "warn"
+        let p = Self.voicePrefix(mode)
+        let name = p.isEmpty ? "warn" : (Self.soundURL(p + "warn_60") != nil ? p + "warn_60" : p + "warn")
         playSound(Self.soundURL(name) != nil ? name : "warn", force: true)
+    }
+
+    /// Voice modes: "voice" = man's voice (v_* files), "female" = woman's voice (f_* files), "beep" = tones.
+    private static func voicePrefix(_ mode: String) -> String {
+        switch mode {
+        case "voice": return "v_"
+        case "female": return "f_"
+        default: return ""
+        }
     }
 
     /// Name of the sound file for an alert: the Kurdish sentence when voice mode is on
     /// (with the speed limit spoken when there is a recording for it), otherwise the tone.
     private func soundName(_ kind: String, limit: Int? = nil) -> String {
-        guard voiceMode == "voice" else { return kind }
+        let p = Self.voicePrefix(voiceMode)
+        guard !p.isEmpty else { return kind }
         var candidates: [String] = []
-        if kind == "warn", let l = limit { candidates.append("v_warn_\(l)") }
-        candidates.append("v_" + kind)
+        if kind == "warn", let l = limit { candidates.append(p + "warn_\(l)") }
+        candidates.append(p + kind)
         for c in candidates where Self.soundURL(c) != nil { return c }
         return kind
     }
@@ -977,7 +988,8 @@ final class KameraGuard: NSObject, CLLocationManagerDelegate, AVAudioPlayerDeleg
         guard let lib = fm.urls(for: .libraryDirectory, in: .userDomainMask).first else { return }
         let dir = lib.appendingPathComponent("Sounds")
         try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
-        let voice = ["warn", "urgent", "avg"].map { "v_" + $0 } + [30, 40, 50, 60, 70, 80, 90, 100, 110, 120].map { "v_warn_\($0)" }
+        let lines = ["warn", "urgent", "avg"] + [30, 40, 50, 60, 70, 80, 90, 100, 110, 120].map { "warn_\($0)" }
+        let voice = ["v_", "f_"].flatMap { p in lines.map { p + $0 } }   // man's and woman's voice
         for n in ["warn", "urgent", "avg"] + voice {
             guard let src = Self.soundURL(n) else { continue }
             let dst = dir.appendingPathComponent(n + ".wav")

@@ -156,8 +156,8 @@
     if (gSound) {
       var gVoice = el('div', 'group');
       gVoice.innerHTML =
-        '<div class="row kg-col"><span>جۆری دەنگ<small class="sub">دەنگی کەس بە کوردی دەڵێت: «ئاگادار بە، کامێرا لە پێشتە» و سنووری خێرایی</small></span>' +
-        '<div class="seg" id="kgVoice"><button data-v="voice">🗣️ دەنگی کەس</button><button data-v="beep">🔔 بیپ</button></div></div>' +
+        '<div class="row kg-col"><span>جۆری دەنگ<small class="sub">بە کوردی دەڵێت: «ئاگادار بە، کامێرا لە پێشتە» و سنووری خێرایی</small></span>' +
+        '<div class="seg" id="kgVoice"><button data-v="voice">👨 پیاو</button><button data-v="female">👩 ئافرەت</button><button data-v="beep">🔔 بیپ</button></div></div>' +
         '<div class="row"><span>گوێ لێگرتن</span><button class="kg-play" id="kgPlay">▶ لێدان</button></div>';
       gSound.parentNode.insertBefore(gVoice, gSound.nextSibling);
       titleBefore(gVoice, 'دەنگی ئاگادارکردنەوە');

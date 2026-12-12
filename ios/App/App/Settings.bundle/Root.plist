@@ -25,12 +25,14 @@
 			<string>voice</string>
 			<key>Titles</key>
 			<array>
-				<string>دەنگی کەس (کوردی)</string>
+				<string>دەنگی پیاو (کوردی)</string>
+				<string>دەنگی ئافرەت (کوردی)</string>
 				<string>بیپ (وەک پێشوو)</string>
 			</array>
 			<key>Values</key>
 			<array>
 				<string>voice</string>
+				<string>female</string>
 				<string>beep</string>
 			</array>
 		</dict>

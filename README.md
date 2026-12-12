@@ -46,3 +46,7 @@ Design & Development Hemn A.Muhammad
 - بۆ Google Play: کاتێک کلیلی واژۆ (upload key) لە GitHub Secrets دانرا
   (`KAMERA_KEYSTORE_B64`، `KAMERA_KEYSTORE_PASSWORD`، `KAMERA_KEY_ALIAS`، `KAMERA_KEY_PASSWORD`)،
   فایلی واژۆکراوی `Kamera.aab` لە Artifacts ی هەمان build دا دروست دەبێت.
+
+### دەنگی ئاگادارکردنەوە (پیاو / ئافرەت / بیپ)
+لە ڕێکخستنەکان بەکارهێنەر دەنگی پیاو (`v_*.wav`)، دەنگی ئافرەت (`f_*.wav`) یان بیپ هەڵدەبژێرێت.
+فایلەکان لە `www/voice` و `android/app/src/main/res/raw` دان (44.1 kHz، mono). ڕستەی خێرایی زۆر بە ئارامی دەڵێت: «خێراییت زۆرە، کەمی بکەرەوە.»
