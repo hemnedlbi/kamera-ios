@@ -61,7 +61,7 @@
     '<div class="kg-step"><span class="kg-num">٢</span><span><b>While Driving</b> دابگرە و <b>Automatically</b> هەڵبژێرە.</span></div>' +
     '<div class="kg-step"><span class="kg-num">٣</span><span>لە هەمان شوێن، لە بەشی <b>Apps</b>، TCK زیاد بکە بۆ ئەوەی ئاگادارکردنەوەکانی بێدەنگ نەکرێن.</span></div>' +
     '<div class="kg-part">دووەم: ئایفۆن TCK بکاتەوە</div>' +
-    '<div class="kg-step"><span class="kg-num">٤</span><span>ئەپی <b>Shortcuts</b> بکەرەوە، بڕۆ بۆ <b>Automation</b> و دوگمەی <b>+</b> دابگرە.</span></div>' +
+    '<div class="kg-step"><span class="kg-num">٤</span><span>ئەپی <b>Shortcuts</b> بکەرەوە. لە خوارەوەی شاشەکە <b>Automation</b> هەڵبژێرە (نەک <b>Shortcuts</b>)، پاشان دوگمەی <b>+</b> لە سەرەوە دابگرە.</span></div>' +
     '<div class="kg-step"><span class="kg-num">٥</span><span><b>Focus</b> هەڵبژێرە، پاشان <b>Driving</b>، پاشان <b>When Turning On</b>.</span></div>' +
     '<div class="kg-step"><span class="kg-num">٦</span><span><b>Run Immediately</b> هەڵبژێرە و <b>Next</b> دابگرە.</span></div>' +
     '<div class="kg-step"><span class="kg-num">٧</span><span><b>New Blank Automation</b> دابگرە، پاشان <b>Add Action</b>.</span></div>' +
