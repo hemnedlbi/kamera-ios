@@ -65,7 +65,7 @@
     ? step('٤', 'ئەپی <b>Shortcuts</b> بکەرەوە و دوگمەی <b>+</b> دابگرە. یان دوگمە سەوزەکەی خوارەوەی ئەم پەڕەیە دابگرە، ڕاستەوخۆ دەیکاتەوە.') +
       step('٥', 'لە خانەی <b>Describe a shortcut</b> ئەم ڕستەیە بنووسە و بینێرە:' +
         '<span class="kg-copy-row"><b class="kg-sentence">' + SENTENCE + '</b><button class="kg-copy" id="kgCopy">کۆپی</button></span>') +
-      step('٦', 'ئایفۆن Shortcut ەکە دروست دەکات. سەیری بکە کە <b>Driving</b> و <b>TCK</b> ی تێدایە، پاشان <b>Done</b> دابگرە.') +
+      step('٦', 'ئەگەر پرسیاری Focus ی کرد، <b>Driving</b> هەڵبژێرە. Shortcut ەکە دەبێت ئەمە بێت: <b>When Driving Is Turned On</b> و <b>Open TCK</b>. ئەگەر لە تیری تەنیشتیدا <b>Ask Before Running</b> هەبوو، بیکوژێنەوە. پاشان تیری گەڕانەوە دابگرە.') +
       step('٧', 'ئەگەر ئەو خانەیە نەبوو: <b>Edit</b> دابگرە، لە لیستی کردارەکان بەشی <b>Automation</b> هەڵبژێرە، پاشان <b>Focus</b> و <b>Driving</b>. دواتر <b>Open App</b> زیاد بکە و TCK هەڵبژێرە.')
     : step('٤', 'ئەپی <b>Shortcuts</b> بکەرەوە. لە خوارەوەی شاشەکە <b>Automation</b> هەڵبژێرە (نەک <b>Shortcuts</b>)، پاشان دوگمەی <b>+</b> لە سەرەوە دابگرە.') +
       step('٥', '<b>Focus</b> هەڵبژێرە، پاشان <b>Driving</b>، پاشان <b>When Turning On</b>.') +
