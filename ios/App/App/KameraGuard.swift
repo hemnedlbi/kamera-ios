@@ -408,7 +408,7 @@ final class KameraGuard: NSObject, CLLocationManagerDelegate, AVAudioPlayerDeleg
         guard canUseFences else { stopCamFences(); return }
         let r = fenceRadius
         let lat = here.coordinate.latitude, lon = here.coordinate.longitude
-        let sorted = allCams.map { (cam: $0, d: Self.dist(lat, lon, $0.lat, $0.lon)) }.sorted { $0.d < $1.d }
+        let sorted: [(cam: Cam, d: Double)] = allCams.map { (cam: $0, d: Self.dist(lat, lon, $0.lat, $0.lon)) }.sorted { $0.d < $1.d }
         var picked: [(cam: Cam, d: Double)] = []
         for item in sorted {
             if picked.count >= Self.maxCamRegions { break }
@@ -436,7 +436,7 @@ final class KameraGuard: NSObject, CLLocationManagerDelegate, AVAudioPlayerDeleg
 
         // the "area" circle around here: every camera that is not watched lies beyond it
         let farthest = picked.last?.d ?? 0
-        let areaR = picked.count < Self.maxCamRegions ? 3000 : min(max(farthest - r, 1000), 3000)
+        let areaR: CLLocationDistance = picked.count < Self.maxCamRegions ? 3000 : min(max(farthest - r, 1000), 3000)
         for region in lm.monitoredRegions where region.identifier == Self.areaRegionId { lm.stopMonitoring(for: region) }
         let area = CLCircularRegion(center: here.coordinate, radius: min(areaR, lm.maximumRegionMonitoringDistance),
                                     identifier: Self.areaRegionId)
