@@ -99,6 +99,8 @@ final class KameraMessageProxy: NSObject, WKScriptMessageHandler {
                 }
             case "copy":        // copy button in the guide
                 if let t = body["text"] as? String { UIPasteboard.general.string = t }
+            case "hud":         // windshield HUD screen (kg-ui.js) opened or closed
+                KameraGuard.shared.setHud((body["on"] as? Bool) ?? false)
             default: break
             }
         }
@@ -186,6 +188,8 @@ final class KameraGuard: NSObject, CLLocationManagerDelegate, AVAudioPlayerDeleg
                                                name: UIApplication.didBecomeActiveNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(appDidEnterBackground),
                                                name: UIApplication.didEnterBackgroundNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(appWillResignActive),
+                                               name: UIApplication.willResignActiveNotification, object: nil)
         // whenever the phone gets internet (again), the camera lists are downloaded anew
         netMonitor.pathUpdateHandler = { [weak self] path in
             guard path.status == .satisfied else { return }
@@ -371,6 +375,7 @@ final class KameraGuard: NSObject, CLLocationManagerDelegate, AVAudioPlayerDeleg
         // the map goes straight to where the phone is and follows it again
         KameraBridgeViewController.current?.focusMap(lastKnown)
         updateScreenAwake()
+        applyHudBrightness()
         // GPS was asleep while parked and the person opened the app: wake it at once
         if running && sleeping { wake() }
         // started from the car: keep alerts running when the phone app is opened
@@ -402,9 +407,38 @@ final class KameraGuard: NSObject, CLLocationManagerDelegate, AVAudioPlayerDeleg
     private var lastDriving = Date.distantPast
 
     private func updateScreenAwake() {
-        let keep = running && UIApplication.shared.applicationState == .active
-            && Date().timeIntervalSince(lastDriving) < 5 * 60
+        let active = UIApplication.shared.applicationState == .active
+        let keep = active && (hudOn || (running && Date().timeIntervalSince(lastDriving) < 5 * 60))
         if UIApplication.shared.isIdleTimerDisabled != keep { UIApplication.shared.isIdleTimerDisabled = keep }
+    }
+
+    // MARK: HUD (kg-ui.js): full brightness and screen on while the windshield screen is open
+
+    private(set) var hudOn = false
+    private var brightnessBeforeHud: CGFloat?
+    private var hudScreen: UIScreen? { KameraBridgeViewController.current?.view.window?.windowScene?.screen }
+
+    func setHud(_ on: Bool) {
+        hudOn = on
+        applyHudBrightness()
+        updateScreenAwake()
+    }
+
+    /// Full brightness only while the HUD is open and TCK is on screen; the person's own
+    /// brightness comes back when the HUD closes or they leave the app.
+    private func applyHudBrightness() {
+        guard let screen = hudScreen else { return }
+        if hudOn && UIApplication.shared.applicationState == .active {
+            if brightnessBeforeHud == nil { brightnessBeforeHud = screen.brightness }
+            screen.brightness = 1.0
+        } else if let b = brightnessBeforeHud {
+            screen.brightness = b
+            brightnessBeforeHud = nil
+        }
+    }
+
+    @objc private func appWillResignActive() {
+        if let b = brightnessBeforeHud { hudScreen?.brightness = b; brightnessBeforeHud = nil }
     }
 
     private func startIdleTimer() {

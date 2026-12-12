@@ -195,4 +195,121 @@
 
   function tryBuild() { if (!build()) { var n = 0, t = setInterval(function () { if (build() || ++n > 200) clearInterval(t); }, 100); } }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', tryBuild); else tryBuild();
+
+  // ---------------------------------------------------------------- HUD: the screen reflected in the windshield
+  // The phone lies flat on the dashboard; a black screen with very large numbers, mirrored so the
+  // reflection reads the right way round. Black does not reflect, so only the numbers show on the glass.
+  // It reads what the page already shows (speed, camera ahead, speed limit, average-speed zone).
+  // Native (cmd 'hud'): full brightness and the screen stays on while it is open.
+  var HUD_CSS = [
+    '#kgHud{position:fixed;inset:0;z-index:99999;background:#000;color:#fff;display:flex;align-items:center;justify-content:center;-webkit-user-select:none;user-select:none;touch-action:manipulation}',
+    '#kgHud[hidden]{display:none}',
+    '#kgHud .h-in{display:flex;flex-direction:column;align-items:center;width:100%;direction:ltr}',
+    '#kgHud.mirror .h-in{transform:scaleX(-1)}',
+    '#kgHud .h-speed{font-size:44vmin;font-weight:800;line-height:.88;color:#3dff8a;font-variant-numeric:tabular-nums;letter-spacing:-.02em}',
+    '#kgHud .h-unit{font-size:5.5vmin;color:#8a8a8a;margin-top:1vmin;font-weight:700}',
+    '#kgHud.over .h-speed{color:#ff3b30}',
+    '#kgHud .h-row{display:flex;align-items:center;justify-content:center;gap:6vmin;margin-top:5vmin;min-height:22vmin}',
+    '#kgHud .h-limit{width:21vmin;height:21vmin;box-sizing:border-box;border-radius:50%;border:2.4vmin solid #ff3b30;display:flex;align-items:center;justify-content:center;font-size:9.5vmin;font-weight:800;color:#fff}',
+    '#kgHud .h-cam{display:flex;align-items:center;gap:2.5vmin;font-size:11vmin;font-weight:800;color:#ffd60a}',
+    '#kgHud .h-cam svg{width:11vmin;height:11vmin;fill:none;stroke:#ffd60a;stroke-width:2.2;stroke-linejoin:round}',
+    '#kgHud .h-avg{font-size:7vmin;font-weight:800;color:#64b5ff;margin-top:3vmin}',
+    '#kgHud .h-avg.over{color:#ff3b30}',
+    '#kgHud [hidden]{display:none!important}',
+    '#kgHud .h-ctl{position:absolute;left:0;right:0;bottom:calc(env(safe-area-inset-bottom) + 22px);display:flex;gap:12px;justify-content:center;opacity:0;pointer-events:none;transition:opacity .2s}',
+    '#kgHud .h-tip{position:absolute;left:16px;right:16px;top:calc(env(safe-area-inset-top) + 14px);text-align:center;font-size:14px;line-height:1.7;color:#9a9a9a;opacity:0;transition:opacity .2s}',
+    '#kgHud.ctl .h-ctl,#kgHud.ctl .h-tip{opacity:1;pointer-events:auto}',
+    '#kgHud .h-ctl button{border:0;border-radius:14px;padding:13px 20px;background:#1c1c1e;color:#fff;font:inherit;font-weight:700;font-size:15px;cursor:pointer}',
+    '#kgHud .h-ctl .h-close{background:#ff3b30}',
+    '#kgHudBtn{font-family:inherit;font-weight:800;font-size:11px;letter-spacing:.3px;color:var(--text)}'
+  ].join('\n');
+  var CAM_SVG = '<svg viewBox="0 0 24 24"><path d="M4 8h3l1.6-2.4A1.5 1.5 0 0 1 9.9 5h4.2a1.5 1.5 0 0 1 1.3.6L17 8h3a1.5 1.5 0 0 1 1.5 1.5v8A1.5 1.5 0 0 1 20 19H4a1.5 1.5 0 0 1-1.5-1.5v-8A1.5 1.5 0 0 1 4 8z"/><circle cx="12" cy="13.3" r="3.4"/></svg>';
+  var hud, hudTimer, ctlTimer;
+  function byId(id) { return document.getElementById(id); }
+  function txt(id) { var e = byId(id); return e ? (e.textContent || '').trim() : ''; }
+  function shown(id) { var e = byId(id); return !!(e && !e.hidden); }
+
+  function hudTick() {
+    var speed = parseInt(txt('speed'), 10) || 0;
+    var alertOn = shown('alert');
+    var limit = shown('limit') ? parseInt(txt('limitVal'), 10) || 0 : 0;
+    if (alertOn) { var m = txt('alertSub').match(/\d+/); if (m) limit = +m[0]; }
+    var s = settingsObj(), margin = s && !isNaN(parseFloat(s.margin)) ? parseFloat(s.margin) : 5;
+    var over = (alertOn && byId('alert').classList.contains('over')) || (limit > 0 && speed > limit + margin);
+    hud.classList.toggle('over', !!over);
+    hud.querySelector('.h-speed').textContent = speed;
+    var lim = hud.querySelector('.h-limit');
+    lim.hidden = !limit; lim.textContent = limit || '';
+    var cam = hud.querySelector('.h-cam');
+    cam.hidden = !alertOn;
+    if (alertOn) cam.querySelector('span').textContent = txt('alertDist');
+    var avg = hud.querySelector('.h-avg');
+    avg.hidden = !shown('avg');
+    if (!avg.hidden) {
+      avg.textContent = 'AVG ' + txt('avgVal') + ' / ' + txt('avgLim');
+      avg.classList.toggle('over', !!(byId('avg') && byId('avg').classList.contains('over')));
+    }
+  }
+
+  function showHudControls() {
+    hud.classList.add('ctl');
+    clearTimeout(ctlTimer);
+    ctlTimer = setTimeout(function () { hud.classList.remove('ctl'); }, 4000);
+  }
+  function hudMirrored() { try { return localStorage.getItem('kg_hud_mirror') !== '0'; } catch (e) { return true; } }
+
+  function openHud() {
+    if (!hud) {
+      var st = el('style'); st.textContent = HUD_CSS; document.head.appendChild(st);
+      hud = el('div', null,
+        '<div class="h-in"><div class="h-speed">0</div><div class="h-unit">km/h</div>' +
+        '<div class="h-row"><div class="h-cam" hidden>' + CAM_SVG + '<span></span></div><div class="h-limit" hidden></div></div>' +
+        '<div class="h-avg" hidden></div></div>' +
+        '<div class="h-tip">مۆبایلەکە بە پاڵکەوتوویی لەسەر داشبۆرد دابنێ، سەری مۆبایلەکە بەرەو خۆت بێت. شەو باشترین دەردەکەوێت.</div>' +
+        '<div class="h-ctl"><button class="h-mirror"></button><button class="h-close">داخستن</button></div>');
+      hud.id = 'kgHud'; hud.hidden = true;
+      document.body.appendChild(hud);
+      var mirrorBtn = hud.querySelector('.h-mirror');
+      var paintMirror = function () {
+        var on = hudMirrored();
+        hud.classList.toggle('mirror', on);
+        mirrorBtn.textContent = on ? 'وێنەی ئاسایی' : 'وێنەی پێچەوانە';
+      };
+      hud.paintMirror = paintMirror;
+      hud.addEventListener('click', function (e) {
+        if (e.target.closest('.h-close')) { closeHud(); return; }
+        if (e.target.closest('.h-mirror')) {
+          try { localStorage.setItem('kg_hud_mirror', hudMirrored() ? '0' : '1'); } catch (er) {}
+          paintMirror();
+        }
+        showHudControls();
+      });
+    }
+    hud.paintMirror();
+    hud.hidden = false;
+    post({ cmd: 'hud', on: true });
+    hudTick();
+    clearInterval(hudTimer); hudTimer = setInterval(hudTick, 250);
+    showHudControls();
+  }
+
+  function closeHud() {
+    if (!hud) return;
+    hud.hidden = true;
+    clearInterval(hudTimer);
+    post({ cmd: 'hud', on: false });
+  }
+
+  // HUD button under the light/dark button at the top of the map
+  function addHudButton() {
+    var theme = byId('btnTheme');
+    if (!theme || byId('kgHudBtn')) return !!theme;
+    var b = el('button', 'pill round', 'HUD');
+    b.id = 'kgHudBtn'; b.setAttribute('aria-label', 'پیشاندان لەسەر جامی ئۆتۆمبێل'); b.title = 'HUD';
+    b.onclick = openHud;
+    theme.parentNode.insertBefore(b, theme.nextSibling);
+    return true;
+  }
+  if (!addHudButton()) { var hn = 0, ht = setInterval(function () { if (addHudButton() || ++hn > 200) clearInterval(ht); }, 100); }
+  window.__kgHud = { open: openHud, close: closeHud };
 })();

@@ -85,11 +85,29 @@ public class MainActivity extends BridgeActivity {
      *  Keep it on while alerts run and the car moved in the last 5 minutes (checked every 10 s). */
     private final Runnable screenTick = new Runnable() {
         @Override public void run() {
-            if (KameraGuard.get(MainActivity.this).wantsScreenOn()) getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-            else getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            applyKeepScreen();
             getWindow().getDecorView().postDelayed(this, 10000);
         }
     };
+
+    private void applyKeepScreen() {
+        if (hudOn || KameraGuard.get(this).wantsScreenOn()) getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        else getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    }
+
+    // ---------------------------------------------------------------- HUD (kg-ui.js): windshield screen
+
+    private boolean hudOn = false;
+
+    /** Full brightness and screen on while the HUD is open (this window only; Android restores it on leaving). */
+    void setHud(boolean on) {
+        hudOn = on;
+        android.view.WindowManager.LayoutParams lp = getWindow().getAttributes();
+        lp.screenBrightness = on ? android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_FULL
+                                 : android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE;
+        getWindow().setAttributes(lp);
+        applyKeepScreen();
+    }
 
     // ---------------------------------------------------------------- "Allow all the time" (camera geofences)
 
@@ -181,6 +199,12 @@ public class MainActivity extends BridgeActivity {
             if (json != null && json.contains("\"cmd\":\"start\"")) {
                 MainActivity a = activity.get();
                 if (a != null) a.runOnUiThread(() -> a.getWindow().getDecorView().postDelayed(a::maybeAskBackgroundLocation, 2500));
+            }
+            // the HUD screen opened or closed: brightness and screen-on belong to the window
+            if (json != null && json.contains("\"cmd\":\"hud\"")) {
+                MainActivity a = activity.get();
+                final boolean on = json.contains("\"on\":true");
+                if (a != null) a.runOnUiThread(() -> a.setHud(on));
             }
         }
     }
