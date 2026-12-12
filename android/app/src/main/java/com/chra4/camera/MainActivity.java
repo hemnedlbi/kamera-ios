@@ -1,16 +1,24 @@
 package com.chra4.camera;
 
+import android.Manifest;
 import android.content.Context;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.os.Build;
 import android.os.Bundle;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
 
+import androidx.appcompat.app.AlertDialog;
+import androidx.core.app.ActivityCompat;
+import androidx.core.content.ContextCompat;
 import androidx.webkit.WebViewCompat;
 import androidx.webkit.WebViewFeature;
 
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.WebViewListener;
 
+import java.lang.ref.WeakReference;
 import java.util.Collections;
 
 /*
@@ -39,7 +47,7 @@ public class MainActivity extends BridgeActivity {
         if (wv == null) return;
         hookAdded = true;
         KameraGuard.get(this);
-        wv.addJavascriptInterface(new KameraJs(getApplicationContext()), "KameraAndroid");
+        wv.addJavascriptInterface(new KameraJs(this), "KameraAndroid");
         if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
             try {
                 WebViewCompat.addDocumentStartJavaScript(wv, KameraGuard.HOOK_JS, new java.util.HashSet<>(java.util.Arrays.asList("https://localhost", "https://camera.4chra.com")));
@@ -65,7 +73,43 @@ public class MainActivity extends BridgeActivity {
         super.onResume();
         installHook();
         KameraGuard.get(this).setVisible(true);
+        KameraGuard.get(this).permissionMaybeChanged();
         tellPage(false);
+        // back from the location permission prompt (or the app was opened with alerts on)
+        getWindow().getDecorView().postDelayed(this::maybeAskBackgroundLocation, 1500);
+    }
+
+    // ---------------------------------------------------------------- "Allow all the time" (camera geofences)
+
+    private static final int REQ_BACKGROUND_LOCATION = 4711;
+    private boolean bgDialogShowing = false;
+
+    /**
+     * The camera circles (KameraFences) wake TCK near a camera even when it is closed, which needs
+     * location "Allow all the time". Google Play requires a clear explanation inside the app before
+     * that is asked, so it is shown once, after alerts were switched on and normal location was given.
+     */
+    void maybeAskBackgroundLocation() {
+        if (Build.VERSION.SDK_INT < 29 || isFinishing() || bgDialogShowing) return;
+        if (!KameraGuard.isEnabled(this)) return;
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) return;
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_BACKGROUND_LOCATION) == PackageManager.PERMISSION_GRANTED) return;
+        final SharedPreferences p = getSharedPreferences("kamera_guard", MODE_PRIVATE);
+        if (p.getBoolean("bgAsked", false)) return;
+        p.edit().putBoolean("bgAsked", true).apply();   // asked once; it can be changed later in the phone's settings
+        bgDialogShowing = true;
+        try {
+            new AlertDialog.Builder(this)
+                    .setTitle(R.string.kamera_bg_title)
+                    .setMessage(R.string.kamera_bg_text)
+                    .setPositiveButton(R.string.kamera_bg_ok, (d, w) -> ActivityCompat.requestPermissions(this,
+                            new String[] { Manifest.permission.ACCESS_BACKGROUND_LOCATION }, REQ_BACKGROUND_LOCATION))
+                    .setNegativeButton(R.string.kamera_bg_no, null)
+                    .setOnDismissListener(d -> bgDialogShowing = false)
+                    .show();
+        } catch (Exception e) {
+            bgDialogShowing = false;
+        }
     }
 
     @Override
@@ -110,14 +154,21 @@ public class MainActivity extends BridgeActivity {
     /** Messages from the injected page script (called on a WebView background thread). */
     public static final class KameraJs {
         private final Context ctx;
+        private final WeakReference<MainActivity> activity;
 
-        KameraJs(Context ctx) {
-            this.ctx = ctx;
+        KameraJs(MainActivity a) {
+            this.ctx = a.getApplicationContext();
+            this.activity = new WeakReference<>(a);
         }
 
         @JavascriptInterface
         public void post(String json) {
             KameraGuard.get(ctx).onMessage(json);
+            // alerts were just switched on: offer "Allow all the time" for the camera circles
+            if (json != null && json.contains("\"cmd\":\"start\"")) {
+                MainActivity a = activity.get();
+                if (a != null) a.runOnUiThread(() -> a.getWindow().getDecorView().postDelayed(a::maybeAskBackgroundLocation, 2500));
+            }
         }
     }
 }

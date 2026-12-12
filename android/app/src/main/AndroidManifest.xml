@@ -42,6 +42,11 @@
             </intent-filter>
         </receiver>
 
+        <!-- camera geofences: the phone came near a camera (or left the area) while TCK was closed -->
+        <receiver
+            android:name=".KameraFenceReceiver"
+            android:exported="false" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"
@@ -59,6 +64,9 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- camera geofences (KameraFences) only work with location "Allow all the time";
+         asked once inside the app with an explanation first (MainActivity) -->
+    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
 
     <!-- not required: the app must also be offered on tablets and phones without these
          (Play warned that the plugin's gps feature and portrait-only hid it from some devices) -->

@@ -15,4 +15,12 @@
     <string name="kamera_service_text">پێش گەیشتن بە کامێرا ئاگادارت دەکاتەوە، تەنانەت ئەگەر ئەپەکە داخرابێت.</string>
     <string name="kamera_resume_title">TCK — ئاگادارکردنەوەی کامێرا ڕاوەستاوە</string>
     <string name="kamera_resume_text">مۆبایلەکە کوژایەوە. دەست لێرە بدە بۆ ئەوەی ئاگادارکردنەوەی کامێراکان دەست پێ بکەنەوە.</string>
+    <!-- camera geofences (KameraFences): woken near a camera, but Android did not let the alerts start by themselves -->
+    <string name="kamera_fence_title">📷 TCK — لە کامێرایەک نزیک دەبیتەوە</string>
+    <string name="kamera_fence_text">ئاگادارکردنەوەی کامێرا ڕاوەستابوو. دەست لێرە بدە بۆ ئەوەی پێش گەیشتن بە کامێراکان ئاگادارت بکاتەوە.</string>
+    <!-- explanation shown in the app before asking for "Allow all the time" (Google Play requires it) -->
+    <string name="kamera_bg_title">ئاگادارکردنەوە کاتێک ئەپەکە داخراوە</string>
+    <string name="kamera_bg_text">TCK شوێنی مۆبایلەکەت بەکاردەهێنێت، تەنانەت کاتێک ئەپەکە داخراوە یان بەکارناهێنرێت، بۆ ئەوەی کاتێک لە کامێرایەکی خێرایی نزیک دەبیتەوە ئاگادارت بکاتەوە. ئەم شوێنە تەنها لەسەر مۆبایلەکەت بەکاردێت و بۆ هیچ شوێنێک نانێردرێت.\n\nلە پەڕەی داهاتوودا «Allow all the time» (هەمیشە ڕێگە بدە) هەڵبژێرە.</string>
+    <string name="kamera_bg_ok">باشە</string>
+    <string name="kamera_bg_no">ئێستا نا</string>
 </resources>
