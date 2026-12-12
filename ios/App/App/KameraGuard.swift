@@ -36,7 +36,7 @@ class KameraBridgeViewController: CAPBridgeViewController {
         // (two-finger turning, open on my location) — www/kg-map.js; both shared with Android
         let info = Bundle.main.infoDictionary
         let ver = "\(info?["CFBundleShortVersionString"] as? String ?? "") (\(info?["CFBundleVersion"] as? String ?? ""))"
-        var app = "window.__kgApp={platform:'ios',version:'\(ver)'"
+        var app = "window.__kgApp={platform:'ios',version:'\(ver)',ios:\(ProcessInfo.processInfo.operatingSystemVersion.majorVersion)"
         if let c = KameraGuard.shared.lastKnown {     // the map opens where the phone is, not in Erbil
             app += String(format: ",last:[%.6f,%.6f]", c.latitude, c.longitude)
         }
@@ -88,7 +88,17 @@ final class KameraMessageProxy: NSObject, WKScriptMessageHandler {
             case "share": KameraApp.share()
             case "rate": KameraApp.rate()
             case "shortcuts":   // the "open TCK when driving" guide (kg-ui.js)
-                if let url = URL(string: "shortcuts://") { UIApplication.shared.open(url) }
+                // iOS 27: automations are part of a shortcut, so open a new shortcut;
+                // older iOS: open a new automation in the Automation tab
+                let major = ProcessInfo.processInfo.operatingSystemVersion.majorVersion
+                let link = major >= 27 ? "shortcuts://create-shortcut" : "shortcuts://create-automation"
+                if let url = URL(string: link) {
+                    UIApplication.shared.open(url) { ok in
+                        if !ok, let app = URL(string: "shortcuts://") { UIApplication.shared.open(app) }
+                    }
+                }
+            case "copy":        // copy button in the guide
+                if let t = body["text"] as? String { UIPasteboard.general.string = t }
             default: break
             }
         }

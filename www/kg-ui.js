@@ -40,6 +40,9 @@
     '#kgGuide .kg-num{flex:0 0 26px;height:26px;border-radius:50%;background:var(--green);color:#fff;font-weight:800;display:flex;align-items:center;justify-content:center;font-size:14px}',
     '#kgGuide .kg-part{font-weight:800;margin:14px 2px 8px}',
     '#kgGuide b{direction:ltr;unicode-bidi:isolate;white-space:nowrap}',
+    '#kgGuide .kg-copy-row{display:flex;align-items:center;gap:8px;margin-top:8px;background:var(--card-2);border-radius:10px;padding:8px 10px}',
+    '#kgGuide .kg-sentence{flex:1;white-space:normal;font-size:14px;text-align:left}',
+    '#kgGuide .kg-copy{flex:0 0 auto;border:0;border-radius:8px;padding:6px 12px;background:var(--green);color:#fff;font:inherit;font-size:13px;font-weight:700;cursor:pointer}',
     '#kgGuide .kg-go{width:100%;margin-top:8px;border:0;border-radius:14px;padding:14px;background:var(--green);color:#fff;font:inherit;font-weight:800;cursor:pointer}'
   ].join('\n');
 
@@ -53,20 +56,31 @@
 
   // iPhone: a one-time guide so the iPhone opens TCK by itself when driving starts
   // (Driving Focus + a Shortcuts automation; needs no CarPlay or Bluetooth)
+  // iOS 27 has no Automation tab: an automation is a trigger at the top of a shortcut,
+  // made by describing it in words or from the "Automation" group of actions
+  var IOS27 = (+APP.ios || 0) >= 27;
+  var SENTENCE = 'When Driving Focus turns on, open TCK';
+  function step(n, html) { return '<div class="kg-step"><span class="kg-num">' + n + '</span><span>' + html + '</span></div>'; }
+  var PART2 = IOS27
+    ? step('٤', 'ئەپی <b>Shortcuts</b> بکەرەوە و دوگمەی <b>+</b> دابگرە. یان دوگمە سەوزەکەی خوارەوەی ئەم پەڕەیە دابگرە، ڕاستەوخۆ دەیکاتەوە.') +
+      step('٥', 'لە خانەی <b>Describe a shortcut</b> ئەم ڕستەیە بنووسە و بینێرە:' +
+        '<span class="kg-copy-row"><b class="kg-sentence">' + SENTENCE + '</b><button class="kg-copy" id="kgCopy">کۆپی</button></span>') +
+      step('٦', 'ئایفۆن Shortcut ەکە دروست دەکات. سەیری بکە کە <b>Driving</b> و <b>TCK</b> ی تێدایە، پاشان <b>Done</b> دابگرە.') +
+      step('٧', 'ئەگەر ئەو خانەیە نەبوو: <b>Edit</b> دابگرە، لە لیستی کردارەکان بەشی <b>Automation</b> هەڵبژێرە، پاشان <b>Focus</b> و <b>Driving</b>. دواتر <b>Open App</b> زیاد بکە و TCK هەڵبژێرە.')
+    : step('٤', 'ئەپی <b>Shortcuts</b> بکەرەوە. لە خوارەوەی شاشەکە <b>Automation</b> هەڵبژێرە (نەک <b>Shortcuts</b>)، پاشان دوگمەی <b>+</b> لە سەرەوە دابگرە.') +
+      step('٥', '<b>Focus</b> هەڵبژێرە، پاشان <b>Driving</b>، پاشان <b>When Turning On</b>.') +
+      step('٦', '<b>Run Immediately</b> هەڵبژێرە و <b>Next</b> دابگرە.') +
+      step('٧', '<b>New Blank Automation</b> دابگرە، پاشان <b>Add Action</b>.') +
+      step('٨', 'بگەڕێ بۆ <b>Open App</b>، TCK هەڵبژێرە و <b>Done</b> دابگرە.');
   var GUIDE =
     '<div class="sheet-card"><h3>با ئایفۆن خۆی TCK بکاتەوە</h3>' +
     '<p>ئەگەر ئەپەکە بە تەواوی دابخەیت، ڕەنگە ئایفۆن جارێکی تر خۆی نەیکاتەوە. بەم ڕێکخستنە، هەر کە دەست بە لێخوڕین دەکەیت، ئایفۆن خۆی TCK دەکاتەوە. تەنها یەکجار دەیکەیت.</p>' +
     '<div class="kg-part">یەکەم: ئایفۆن بزانێت کەی لێدەخوڕیت</div>' +
-    '<div class="kg-step"><span class="kg-num">١</span><span>ئەپی <b>Settings</b> بکەرەوە، بڕۆ بۆ <b>Focus</b> و پاشان <b>Driving</b>.</span></div>' +
-    '<div class="kg-step"><span class="kg-num">٢</span><span><b>While Driving</b> دابگرە و <b>Automatically</b> هەڵبژێرە.</span></div>' +
-    '<div class="kg-step"><span class="kg-num">٣</span><span>لە هەمان شوێن، لە بەشی <b>Apps</b>، TCK زیاد بکە بۆ ئەوەی ئاگادارکردنەوەکانی بێدەنگ نەکرێن.</span></div>' +
-    '<div class="kg-part">دووەم: ئایفۆن TCK بکاتەوە</div>' +
-    '<div class="kg-step"><span class="kg-num">٤</span><span>ئەپی <b>Shortcuts</b> بکەرەوە. لە خوارەوەی شاشەکە <b>Automation</b> هەڵبژێرە (نەک <b>Shortcuts</b>)، پاشان دوگمەی <b>+</b> لە سەرەوە دابگرە.</span></div>' +
-    '<div class="kg-step"><span class="kg-num">٥</span><span><b>Focus</b> هەڵبژێرە، پاشان <b>Driving</b>، پاشان <b>When Turning On</b>.</span></div>' +
-    '<div class="kg-step"><span class="kg-num">٦</span><span><b>Run Immediately</b> هەڵبژێرە و <b>Next</b> دابگرە.</span></div>' +
-    '<div class="kg-step"><span class="kg-num">٧</span><span><b>New Blank Automation</b> دابگرە، پاشان <b>Add Action</b>.</span></div>' +
-    '<div class="kg-step"><span class="kg-num">٨</span><span>بگەڕێ بۆ <b>Open App</b>، TCK هەڵبژێرە و <b>Done</b> دابگرە.</span></div>' +
-    '<button class="kg-go" id="kgOpenShortcuts">کردنەوەی ئەپی Shortcuts</button>' +
+    step('١', 'ئەپی <b>Settings</b> بکەرەوە، بڕۆ بۆ <b>Focus</b> و پاشان <b>Driving</b>.') +
+    step('٢', '<b>While Driving</b> دابگرە و <b>Automatically</b> هەڵبژێرە.') +
+    step('٣', 'لە هەمان شوێن، لە بەشی <b>Apps</b>، TCK زیاد بکە بۆ ئەوەی ئاگادارکردنەوەکانی بێدەنگ نەکرێن.') +
+    '<div class="kg-part">دووەم: ئایفۆن TCK بکاتەوە</div>' + PART2 +
+    '<button class="kg-go" id="kgOpenShortcuts">' + (IOS27 ? 'دروستکردنی Shortcut لە ئەپی Shortcuts' : 'کردنەوەی ئەپی Shortcuts') + '</button>' +
     '<button class="close" id="kgGuideClose">داخستن</button></div>';
 
   function openGuide() {
@@ -77,6 +91,13 @@
       g.addEventListener('click', function (e) { if (e.target === g) g.hidden = true; });
       g.querySelector('#kgGuideClose').onclick = function () { g.hidden = true; };
       g.querySelector('#kgOpenShortcuts').onclick = function () { post({ cmd: 'shortcuts' }); };
+      var cp = g.querySelector('#kgCopy');
+      if (cp) cp.onclick = function () {
+        post({ cmd: 'copy', text: SENTENCE });
+        try { navigator.clipboard && navigator.clipboard.writeText(SENTENCE).catch(function () {}); } catch (e) {}
+        cp.textContent = 'کۆپی کرا ✓';
+        setTimeout(function () { cp.textContent = 'کۆپی'; }, 2500);
+      };
     }
     g.hidden = false;
     try { localStorage.setItem('kg_guide_seen', '1'); } catch (e) {}
