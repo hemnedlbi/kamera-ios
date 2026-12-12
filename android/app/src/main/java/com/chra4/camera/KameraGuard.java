@@ -168,6 +168,7 @@ public final class KameraGuard implements LocationListener {
             if (running) return;
             SharedPreferences p = prefs(ctx);
             if (!p.getBoolean(K_ON, false)) { KameraService.stop(ctx); return; }
+            p.edit().remove(K_PAUSED).apply();   // a tap, or a geofence on the next drive (wakeFromFence checked the pause)
             loadSavedSettings();
             visible = false;      // the app is not on screen: the native side sounds the alerts
             resetDrive();
@@ -204,15 +205,58 @@ public final class KameraGuard implements LocationListener {
         resetDrive();
         armed = msg.optBoolean("armed", false);
         running = true;
-        prefs(ctx).edit().putBoolean(K_ON, true).apply();
+        prefs(ctx).edit().putBoolean(K_ON, true).remove(K_PAUSED).apply();
         fencesDirty = true;
         refreshCams();
         startLocationIfAllowed();
     }
 
+    // ---------------------------------------------------------------- «وەستان» = pause until the next drive
+
+    private static final String K_PAUSED = "pausedAt";
+    /** A geofence event this soon after «وەستان» is still the same drive, so alerts stay off. */
+    private static final long PAUSE_MS = 30 * 60 * 1000L;
+    private double lastLat, lastLon; private boolean hasLast = false;
+
+    /** Alerts are on but paused with «وەستان» until the next drive. */
+    public static boolean isPaused(Context c) { return isEnabled(c) && prefs(c).getLong(K_PAUSED, 0) > 0; }
+
+    /** The page's "دەستپێکردنی خۆکار" setting (on unless the person switched it off). */
+    private boolean autoStartOn() {
+        try {
+            String st = prefs(ctx).getString(K_SETTINGS, null);
+            return st == null || new JSONObject(st).optBoolean("autoStart", true);
+        } catch (Exception e) { return true; }
+    }
+
+    /**
+     * With auto-start on, «وەستان» only pauses: people forget to switch TCK back on. GPS and the
+     * service stop now, the camera circles stay, and the area circle is moved to this spot, so on
+     * the next drive (30+ minutes later) a geofence switches the alerts back on by themselves.
+     * Needs "Allow all the time" (geofences); without it «وەستان» stops fully, as before.
+     */
     private void stop() {
+        if (autoStartOn() && isEnabled(ctx) && KameraFences.allowed(ctx)) { pause(); return; }
+        fullStop();
+    }
+
+    private void pause() {
         running = false;
-        prefs(ctx).edit().putBoolean(K_ON, false).apply();
+        prefs(ctx).edit().putLong(K_PAUSED, System.currentTimeMillis()).apply();
+        main.removeCallbacks(permissionRetry);
+        if (listening) { try { lm.removeUpdates(this); } catch (Exception ignored) { } listening = false; }
+        KameraService.stop(ctx);
+        resetDrive();
+        if (hasLast) updateFences(lastLat, lastLon);
+        try {
+            android.widget.Toast.makeText(ctx, "ئاگادارکردنەوە وەستا تا لێخوڕینی داهاتوو. کە دووبارە لێدەخوڕیت، خۆی دەست پێدەکاتەوە.",
+                    android.widget.Toast.LENGTH_LONG).show();
+        } catch (Exception ignored) { }
+    }
+
+    private void fullStop() {
+        running = false;
+        prefs(ctx).edit().putBoolean(K_ON, false).remove(K_PAUSED).apply();
         main.removeCallbacks(permissionRetry);
         if (listening) { try { lm.removeUpdates(this); } catch (Exception ignored) { } listening = false; }
         KameraService.stop(ctx);
@@ -269,6 +313,8 @@ public final class KameraGuard implements LocationListener {
     /** A geofence fired (KameraFenceReceiver): switch the alerts back on if Android had stopped them. */
     void wakeFromFence(boolean nearCamera) {
         if (running && listening) return;        // already watching the road
+        long pausedAt = prefs(ctx).getLong(K_PAUSED, 0);
+        if (pausedAt > 0 && System.currentTimeMillis() - pausedAt < PAUSE_MS) return;   // same drive as «وەستان»
         if (!KameraService.resume(ctx, nearCamera) && nearCamera) {
             BootReceiver.notifyResume(ctx, ctx.getString(R.string.kamera_fence_title), ctx.getString(R.string.kamera_fence_text));
         }
@@ -456,7 +502,7 @@ public final class KameraGuard implements LocationListener {
             if (zone.dist > 8000 || ts - zone.t0 > 15 * 60 * 1000L) zone = null;
         }
         processCams(lat, lon, ts);
-        if (acc < 100) maybeUpdateFences(lat, lon);
+        if (acc < 100) { lastLat = lat; lastLon = lon; hasLast = true; maybeUpdateFences(lat, lon); }
     }
 
     private void markGroup(Cam c, Rec rec) {

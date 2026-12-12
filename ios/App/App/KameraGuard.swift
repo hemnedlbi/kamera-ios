@@ -60,6 +60,13 @@ class KameraBridgeViewController: CAPBridgeViewController {
         webView?.evaluateJavaScript("window.__kcRefresh && window.__kcRefresh();", completionHandler: nil)
     }
 
+    /// A short message at the bottom of the page (kg-ui.js).
+    func showToast(_ text: String) {
+        guard let data = try? JSONSerialization.data(withJSONObject: [text]),
+              let arr = String(data: data, encoding: .utf8) else { return }
+        webView?.evaluateJavaScript("window.__kgToast && window.__kgToast(\(arr)[0]);", completionHandler: nil)
+    }
+
     /// The app came back to the screen: move the map to the driver and follow again (kg-map.js).
     func focusMap(_ c: CLLocationCoordinate2D?) {
         let args = c.map { String(format: "%.6f,%.6f", $0.latitude, $0.longitude) } ?? ""
@@ -80,6 +87,8 @@ final class KameraMessageProxy: NSObject, WKScriptMessageHandler {
             case "preview": KameraGuard.shared.preview(body["voice"] as? String)
             case "share": KameraApp.share()
             case "rate": KameraApp.rate()
+            case "shortcuts":   // the "open TCK when driving" guide (kg-ui.js)
+                if let url = URL(string: "shortcuts://") { UIApplication.shared.open(url) }
             default: break
             }
         }
@@ -199,6 +208,7 @@ final class KameraGuard: NSObject, CLLocationManagerDelegate, AVAudioPlayerDeleg
         sleeping = false
         lastMoving = Date()
         UserDefaults.standard.set(true, forKey: Self.kEnabled)
+        UserDefaults.standard.removeObject(forKey: Self.kPausedAt)
         // .carPlay: the alert banners also show on the car screen
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .carPlay]) { _, _ in }
         refreshCams()
@@ -212,10 +222,17 @@ final class KameraGuard: NSObject, CLLocationManagerDelegate, AVAudioPlayerDeleg
     }
 
     func stop() {
+        // With auto-start on, «وەستان» only pauses until the next drive: people forget to switch
+        // TCK back on. It needs "Always", because only then can iOS wake TCK for the next drive.
+        if autoStartOn && isEnabled && lm.authorizationStatus == .authorizedAlways {
+            pause()
+            return
+        }
         running = false
         resumedInBackground = false
         sleeping = false
         UserDefaults.standard.set(false, forKey: Self.kEnabled)
+        UserDefaults.standard.removeObject(forKey: Self.kPausedAt)
         lm.stopUpdatingLocation()
         lm.stopMonitoringSignificantLocationChanges()
         stopWakeRegion()
@@ -226,6 +243,44 @@ final class KameraGuard: NSObject, CLLocationManagerDelegate, AVAudioPlayerDeleg
         resetDrive()
         startedFromCar = false
         KameraCar.refreshEnabled()
+    }
+
+    // MARK: «وەستان» = pause until the next drive
+
+    private static let kPausedAt = "kg.pausedAt"
+    /// A wake-up this soon after «وەستان» is still the same drive, so alerts stay off.
+    private static let pauseMin: TimeInterval = 30 * 60
+
+    private var pausedAt: Double { UserDefaults.standard.double(forKey: Self.kPausedAt) }
+    /// Alerts are on and not paused (the CarPlay screen shows this).
+    var isActive: Bool { isEnabled && pausedAt == 0 }
+
+    /// The page's "دەستپێکردنی خۆکار" setting (on unless the person switched it off).
+    private var autoStartOn: Bool {
+        guard let d = UserDefaults.standard.data(forKey: Self.kSettings),
+              let s = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return true }
+        return (s["autoStart"] as? Bool) ?? true
+    }
+
+    /// GPS and alerts stop now, but the camera circles, significant changes and a circle around
+    /// this spot keep watching: on the next drive (30+ minutes later) alerts switch themselves on.
+    private func pause() {
+        running = false
+        resumedInBackground = false
+        sleeping = false
+        startedFromCar = false
+        UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: Self.kPausedAt)
+        lm.stopUpdatingLocation()
+        stopIdleTimer()
+        endBackgroundSession()
+        KameraLive.end()
+        resetDrive()
+        startSignificantChanges()
+        startWakeRegion()
+        KameraCar.refreshEnabled()
+        if UIApplication.shared.applicationState == .active {
+            KameraBridgeViewController.current?.showToast("ئاگادارکردنەوە وەستا تا لێخوڕینی داهاتوو. کە دووبارە لێدەخوڕیت، خۆی دەست پێدەکاتەوە.")
+        }
     }
 
     func apply(_ msg: [String: Any]) {
@@ -248,6 +303,11 @@ final class KameraGuard: NSObject, CLLocationManagerDelegate, AVAudioPlayerDeleg
     /// (after the app was swiped away or the phone restarted). Alerts carry on without the page.
     func resumeIfEnabled() {
         guard UserDefaults.standard.bool(forKey: Self.kEnabled), !running else { return }
+        if pausedAt > 0 {
+            // paused with «وەستان»: wait for the next drive, not the rest of this one
+            guard Date().timeIntervalSince1970 - pausedAt >= Self.pauseMin else { return }
+            UserDefaults.standard.removeObject(forKey: Self.kPausedAt)
+        }
         var msg: [String: Any] = [:]
         if let d = UserDefaults.standard.data(forKey: Self.kSettings),
            let s = try? JSONSerialization.jsonObject(with: d) as? [String: Any] { msg["settings"] = s }
@@ -284,6 +344,7 @@ final class KameraGuard: NSObject, CLLocationManagerDelegate, AVAudioPlayerDeleg
     /// settings, exactly as after a background relaunch. Stop on the car screen switches it off again.
     func startFromCar() {
         UserDefaults.standard.set(true, forKey: Self.kEnabled)
+        UserDefaults.standard.removeObject(forKey: Self.kPausedAt)
         resumeIfEnabled()
         startedFromCar = running
         KameraCar.refreshEnabled()
@@ -651,6 +712,8 @@ final class KameraGuard: NSObject, CLLocationManagerDelegate, AVAudioPlayerDeleg
     // MARK: position handling
 
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+        // paused with «وەستان» and a significant change arrived: is this the next drive?
+        if !running && UIApplication.shared.applicationState != .active { resumeIfEnabled() }
         guard running else { return }
         // long drives: fetch the newest camera lists every 6 hours (does nothing without internet)
         if Date().timeIntervalSince(lastNetRefresh) > 6 * 3600 { lastNetRefresh = Date(); refreshCams() }

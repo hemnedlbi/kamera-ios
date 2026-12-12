@@ -33,8 +33,63 @@
     '.kg-val{color:var(--muted);direction:ltr;unicode-bidi:isolate}',
     '.row.kg-col{flex-direction:column;align-items:stretch;gap:10px}',
     '#kgVoice{width:100%}',
-    '#kgVoice button{flex:1;white-space:nowrap;padding:9px 12px}'
+    '#kgVoice button{flex:1;white-space:nowrap;padding:9px 12px}',
+    '#kgGuide .sheet-card{line-height:1.75}',
+    '#kgGuide p{margin:0 2px 12px;color:var(--muted)}',
+    '#kgGuide .kg-step{display:flex;gap:10px;align-items:flex-start;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:11px 12px;margin:0 0 8px}',
+    '#kgGuide .kg-num{flex:0 0 26px;height:26px;border-radius:50%;background:var(--green);color:#fff;font-weight:800;display:flex;align-items:center;justify-content:center;font-size:14px}',
+    '#kgGuide .kg-part{font-weight:800;margin:14px 2px 8px}',
+    '#kgGuide b{direction:ltr;unicode-bidi:isolate;white-space:nowrap}',
+    '#kgGuide .kg-go{width:100%;margin-top:8px;border:0;border-radius:14px;padding:14px;background:var(--green);color:#fff;font:inherit;font-weight:800;cursor:pointer}'
   ].join('\n');
+
+  // short message at the bottom of the page (the native side calls it, e.g. after «وەستان»)
+  var toastT;
+  window.__kgToast = function (msg) {
+    var t = document.getElementById('toast'); if (!t) return;
+    t.textContent = msg; t.hidden = false;
+    clearTimeout(toastT); toastT = setTimeout(function () { t.hidden = true; }, 6000);
+  };
+
+  // iPhone: a one-time guide so the iPhone opens TCK by itself when driving starts
+  // (Driving Focus + a Shortcuts automation; needs no CarPlay or Bluetooth)
+  var GUIDE =
+    '<div class="sheet-card"><h3>با ئایفۆن خۆی TCK بکاتەوە</h3>' +
+    '<p>ئەگەر ئەپەکە بە تەواوی دابخەیت، ڕەنگە ئایفۆن جارێکی تر خۆی نەیکاتەوە. بەم ڕێکخستنە، هەر کە دەست بە لێخوڕین دەکەیت، ئایفۆن خۆی TCK دەکاتەوە. تەنها یەکجار دەیکەیت.</p>' +
+    '<div class="kg-part">یەکەم: ئایفۆن بزانێت کەی لێدەخوڕیت</div>' +
+    '<div class="kg-step"><span class="kg-num">١</span><span>ئەپی <b>Settings</b> بکەرەوە، بڕۆ بۆ <b>Focus</b> و پاشان <b>Driving</b>.</span></div>' +
+    '<div class="kg-step"><span class="kg-num">٢</span><span><b>While Driving</b> دابگرە و <b>Automatically</b> هەڵبژێرە.</span></div>' +
+    '<div class="kg-step"><span class="kg-num">٣</span><span>لە هەمان شوێن، لە بەشی <b>Apps</b>، TCK زیاد بکە بۆ ئەوەی ئاگادارکردنەوەکانی بێدەنگ نەکرێن.</span></div>' +
+    '<div class="kg-part">دووەم: ئایفۆن TCK بکاتەوە</div>' +
+    '<div class="kg-step"><span class="kg-num">٤</span><span>ئەپی <b>Shortcuts</b> بکەرەوە، بڕۆ بۆ <b>Automation</b> و دوگمەی <b>+</b> دابگرە.</span></div>' +
+    '<div class="kg-step"><span class="kg-num">٥</span><span><b>Focus</b> هەڵبژێرە، پاشان <b>Driving</b>، پاشان <b>When Turning On</b>.</span></div>' +
+    '<div class="kg-step"><span class="kg-num">٦</span><span><b>Run Immediately</b> هەڵبژێرە و <b>Next</b> دابگرە.</span></div>' +
+    '<div class="kg-step"><span class="kg-num">٧</span><span><b>New Blank Automation</b> دابگرە، پاشان <b>Add Action</b>.</span></div>' +
+    '<div class="kg-step"><span class="kg-num">٨</span><span>بگەڕێ بۆ <b>Open App</b>، TCK هەڵبژێرە و <b>Done</b> دابگرە.</span></div>' +
+    '<button class="kg-go" id="kgOpenShortcuts">کردنەوەی ئەپی Shortcuts</button>' +
+    '<button class="close" id="kgGuideClose">داخستن</button></div>';
+
+  function openGuide() {
+    var g = document.getElementById('kgGuide');
+    if (!g) {
+      g = el('div', 'sheet', GUIDE); g.id = 'kgGuide';
+      document.body.appendChild(g);
+      g.addEventListener('click', function (e) { if (e.target === g) g.hidden = true; });
+      g.querySelector('#kgGuideClose').onclick = function () { g.hidden = true; };
+      g.querySelector('#kgOpenShortcuts').onclick = function () { post({ cmd: 'shortcuts' }); };
+    }
+    g.hidden = false;
+    try { localStorage.setItem('kg_guide_seen', '1'); } catch (e) {}
+  }
+
+  // shown by itself once, on the second time the app is opened (not on top of the first permission prompts)
+  if (APP.platform === 'ios') {
+    try {
+      var n = (+localStorage.getItem('kg_opens') || 0) + 1;
+      localStorage.setItem('kg_opens', String(n));
+      if (n >= 2 && !localStorage.getItem('kg_guide_seen')) setTimeout(openGuide, 4000);
+    } catch (e) {}
+  }
 
   var ICON = {
     share: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 15V3M7.5 7.5 12 3l4.5 4.5M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/></svg>',
@@ -60,6 +115,22 @@
     titleBefore(gAlert, 'ئاگادارکردنەوە');
     titleBefore(gAuto, 'دەستپێکردن');
     titleBefore(gSound, 'دەنگ و لەرزین');
+
+    // what «وەستان» does: with auto-start on it only pauses until the next drive (KameraGuard)
+    var autoSub = auto && auto.closest('.row') && auto.closest('.row').querySelector('small.sub');
+    if (autoSub && !autoSub.__kg) {
+      autoSub.__kg = true;
+      autoSub.appendChild(el('span', null, '<br>کە «وەستان» دادەگریت، تەنها تا لێخوڕینی داهاتوو دەوەستێت و پاشان خۆی دەست پێدەکاتەوە. ئەگەر ئەمە بکوژێنیتەوە، «وەستان» بە تەواوی دەیوەستێنێت.'));
+    }
+
+    // iPhone: guide to make the iPhone open TCK by itself when driving starts
+    if (APP.platform === 'ios' && gAuto) {
+      var gGuide = el('div', 'group');
+      gGuide.innerHTML = '<div class="row"><button class="kg-row-btn" id="kgGuideBtn"><span>ئایفۆن خۆی TCK بکاتەوە' +
+        '<small class="sub">ڕێکخستنێکی یەکجاری: هەر کە لێدەخوڕیت، ئایفۆن خۆی ئەپەکە دەکاتەوە</small></span><span class="kg-val">‹</span></button></div>';
+      gAuto.parentNode.insertBefore(gGuide, gAuto.nextSibling);
+      gGuide.querySelector('#kgGuideBtn').onclick = openGuide;
+    }
 
     // alert voice: Kurdish voice or the old beeps
     if (gSound) {

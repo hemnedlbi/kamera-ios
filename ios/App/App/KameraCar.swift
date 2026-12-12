@@ -36,7 +36,7 @@ enum KameraCar {
 
     static func update(dist: Double?, limit: Int?, kmh: Double, over: Bool, zoneAvg: Int, zoneLimit: Int, armAt: Int) {
         var s = state
-        s.enabled = KameraGuard.shared.isEnabled
+        s.enabled = KameraGuard.shared.isActive   // paused with «وەستان» shows as off
         s.kmh = Int(kmh.rounded())
         s.dist = dist.map { max(0, Int(($0 / 10).rounded()) * 10) }
         s.limit = limit
@@ -50,7 +50,7 @@ enum KameraCar {
     /// Alerts were switched on or off (from the phone or from the car).
     static func refreshEnabled() {
         var s = state
-        s.enabled = KameraGuard.shared.isEnabled
+        s.enabled = KameraGuard.shared.isActive   // paused with «وەستان» shows as off
         if !s.enabled { s = State() }
         set(s)
     }
