@@ -205,6 +205,7 @@ public final class KameraGuard implements LocationListener {
         resetDrive();
         armed = msg.optBoolean("armed", false);
         running = true;
+        lastDriving = System.currentTimeMillis();
         prefs(ctx).edit().putBoolean(K_ON, true).remove(K_PAUSED).apply();
         fencesDirty = true;
         refreshCams();
@@ -263,6 +264,15 @@ public final class KameraGuard implements LocationListener {
         KameraFences.clear(ctx);     // Stop means no alerts at all, also not near a camera
         hasFence = false;
         resetDrive();
+    }
+
+    // ---------------------------------------------------------------- screen stays on while driving
+
+    private volatile long lastDriving = 0;
+
+    /** MainActivity keeps the screen on while this is true: alerts running, and the car moved in the last 5 minutes. */
+    boolean wantsScreenOn() {
+        return running && System.currentTimeMillis() - lastDriving < 5 * 60 * 1000L;
     }
 
     // ---------------------------------------------------------------- camera geofences (KameraFences)
@@ -493,6 +503,7 @@ public final class KameraGuard implements LocationListener {
         if (loc.hasBearing() && k != null && k > 8) heading = (double) loc.getBearing();
         if (k != null) kmh = kmh * 0.3 + k * 0.7;
         if (kmh < 1) kmh = 0;
+        if (kmh >= 10) lastDriving = System.currentTimeMillis();
         if (!armed && kmh >= ARM_KMH) armed = true;
 
         if (zone != null) {

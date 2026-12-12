@@ -77,7 +77,19 @@ public class MainActivity extends BridgeActivity {
         tellPage(false);
         // back from the location permission prompt (or the app was opened with alerts on)
         getWindow().getDecorView().postDelayed(this::maybeAskBackgroundLocation, 1500);
+        getWindow().getDecorView().removeCallbacks(screenTick);
+        getWindow().getDecorView().post(screenTick);
     }
+
+    /** The page's web wake lock does not work inside the app, so the screen turned off while driving.
+     *  Keep it on while alerts run and the car moved in the last 5 minutes (checked every 10 s). */
+    private final Runnable screenTick = new Runnable() {
+        @Override public void run() {
+            if (KameraGuard.get(MainActivity.this).wantsScreenOn()) getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            else getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            getWindow().getDecorView().postDelayed(this, 10000);
+        }
+    };
 
     // ---------------------------------------------------------------- "Allow all the time" (camera geofences)
 
@@ -114,6 +126,7 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onPause() {
+        getWindow().getDecorView().removeCallbacks(screenTick);
         KameraGuard.get(this).setVisible(false);
         tellPage(true);
         super.onPause();

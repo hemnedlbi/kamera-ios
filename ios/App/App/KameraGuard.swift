@@ -227,6 +227,8 @@ final class KameraGuard: NSObject, CLLocationManagerDelegate, AVAudioPlayerDeleg
         startLocationIfAllowed()
         startSignificantChanges()
         startIdleTimer()
+        lastDriving = Date()   // just pressed start (or opened the app): keep the screen on for now
+        updateScreenAwake()
         KameraLive.start()   // lock screen + Dynamic Island (only possible while the app is on screen)
         KameraCar.refreshEnabled()
     }
@@ -248,6 +250,7 @@ final class KameraGuard: NSObject, CLLocationManagerDelegate, AVAudioPlayerDeleg
         stopWakeRegion()
         stopCamFences()
         stopIdleTimer()
+        updateScreenAwake()
         endBackgroundSession()
         KameraLive.end()
         resetDrive()
@@ -282,6 +285,7 @@ final class KameraGuard: NSObject, CLLocationManagerDelegate, AVAudioPlayerDeleg
         UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: Self.kPausedAt)
         lm.stopUpdatingLocation()
         stopIdleTimer()
+        updateScreenAwake()
         endBackgroundSession()
         KameraLive.end()
         resetDrive()
@@ -366,6 +370,7 @@ final class KameraGuard: NSObject, CLLocationManagerDelegate, AVAudioPlayerDeleg
     @objc private func appDidBecomeActive() {
         // the map goes straight to where the phone is and follows it again
         KameraBridgeViewController.current?.focusMap(lastKnown)
+        updateScreenAwake()
         // GPS was asleep while parked and the person opened the app: wake it at once
         if running && sleeping { wake() }
         // started from the car: keep alerts running when the phone app is opened
@@ -390,9 +395,22 @@ final class KameraGuard: NSObject, CLLocationManagerDelegate, AVAudioPlayerDeleg
     /// keep the app running in the background.
     private var idleTimer: Timer?
 
+    // MARK: screen stays on while driving with TCK open
+
+    /// The page's web wake lock does not work inside the app on iPhone, so the screen locked while
+    /// driving. Keep it on while alerts run and TCK is on screen; after 5 minutes parked it may lock again.
+    private var lastDriving = Date.distantPast
+
+    private func updateScreenAwake() {
+        let keep = running && UIApplication.shared.applicationState == .active
+            && Date().timeIntervalSince(lastDriving) < 5 * 60
+        if UIApplication.shared.isIdleTimerDisabled != keep { UIApplication.shared.isIdleTimerDisabled = keep }
+    }
+
     private func startIdleTimer() {
         idleTimer?.invalidate()
         idleTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
+            self?.updateScreenAwake()
             guard let self, self.running, !self.sleeping else { return }
             if UIApplication.shared.applicationState == .active { self.lastMoving = Date(); return }
             if let f = self.lastFix, Date().timeIntervalSince(f.timestamp) > 60 { self.kmh = 0 }
@@ -761,6 +779,8 @@ final class KameraGuard: NSObject, CLLocationManagerDelegate, AVAudioPlayerDeleg
             else { kmh = kmh * 0.3 + kk * 0.7 }
         }
         if kmh < 1 { kmh = 0 }
+        if kmh >= 10 { lastDriving = Date() }
+        updateScreenAwake()
         if UIApplication.shared.applicationState == .active { KameraBridgeViewController.current?.showSpeed(kmh) }
         if !armed && kmh >= armAt { armed = true; announceArmed() }
 
