@@ -30,7 +30,7 @@
   .err{color:#ff8a80;min-height:1.5em;margin-top:8px}
 </style>
 <style>
-  .anav{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:4px;background:var(--card);border:1px solid var(--line);border-radius:14px}
+  .anav{display:grid;grid-template-columns:1fr 1fr 1fr;gap:4px;padding:4px;background:var(--card);border:1px solid var(--line);border-radius:14px}
   .anav a{display:flex;align-items:center;justify-content:center;gap:6px;padding:10px 6px;border-radius:10px;
           color:var(--muted);font-weight:700;font-size:15px;text-decoration:none;white-space:nowrap}
   .anav a.on{background:var(--blue);color:#fff}
@@ -59,7 +59,7 @@
     <div class="err" id="loginErr"></div>
   </div>
 
-  <div id="panel" hidden><nav class="anav"><a href="/admin" class="on">📋 ڕاپۆرتەکان</a><a href="/admin/cameras">🗺 کامێراکان</a></nav>
+  <div id="panel" hidden><nav class="anav"><a href="/admin" class="on">📋 ڕاپۆرتەکان</a><a href="/admin/cameras">🗺 کامێراکان</a><a href="/admin/notify">📣 ئاگاداری</a></nav>
     <div class="tabs">
       <button class="btn on" data-st="pending">چاوەڕوان <span id="nPending"></span></button>
       <button class="btn" data-st="approved">پەسەندکراو <span id="nApproved"></span></button>

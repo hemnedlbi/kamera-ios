@@ -1,7 +1,7 @@
-admin.html	4735	cd38e7f65323
+admin.html	4788	07a81268ff2d
 admin.js	6018	a115a884fa69
 app.js	25629	409fb886538f
-cameras.json	12640	28ff3dd41534
+cameras.json	3753	6a02f3f9d3a4
 fonts/Oxygen-Bold.woff2	9848	5a9a18353bf5
 fonts/Oxygen-Regular.woff2	9716	f9bbbab3dcdf
 icons/icon-192.png	8466	9acf1a364c4e
