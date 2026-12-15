@@ -1,0 +1,13 @@
+چی نوێیە لە وەشانی 1.5
+
+• پاراستنی پاتری: کاتێک ئۆتۆمبێلەکەت چەند خولەکێک وەستاوە، TCK خۆی GPS دەکوژێنێتەوە و نیشانەی شوێن (تیرە شینەکەی سەرەوەی شاشە) نامێنێت.
+• لەناو بینا، شوێنی کار و ماڵ، جووڵە بچووکەکانی GPS ئیتر وەک لێخوڕین ناژمێردرێن، بۆیە پاتری کەمتر دەڕوات.
+• کە دەست بە لێخوڕین دەکەیتەوە، TCK خۆبەخۆ GPS دەکاتەوە و ئاگادارکردنەوەی کامێراکان وەک خۆی بەردەوام دەبێت، تەنانەت ئەگەر ئەپەکەت نەکردبێتەوە.
+• چاککردنی هەڵەی بچووک و باشترکردنی جێگیری ئەپەکە.
+
+What's new in version 1.5
+
+• Battery saving: when your car has been parked for a few minutes, TCK switches GPS off by itself and the location indicator (the blue arrow at the top of the screen) goes away.
+• Indoors, at work or at home, small GPS jumps no longer count as driving, so the battery lasts longer.
+• When you start driving again, TCK switches GPS back on by itself and camera alerts carry on as before, even if you have not opened the app.
+• Small bug fixes and better stability.

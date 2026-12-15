@@ -168,6 +168,7 @@ public final class KameraGuard implements LocationListener {
             if (running) return;
             SharedPreferences p = prefs(ctx);
             if (!p.getBoolean(K_ON, false)) { KameraService.stop(ctx); return; }
+            p.edit().remove(K_PAUSED).apply();   // a tap, or a geofence on the next drive (wakeFromFence checked the pause)
             loadSavedSettings();
             visible = false;      // the app is not on screen: the native side sounds the alerts
             resetDrive();
@@ -190,7 +191,7 @@ public final class KameraGuard implements LocationListener {
                 else if ("settings".equals(cmd)) apply(msg);
                 else if ("voice".equals(cmd)) {
                     String v = msg.optString("voice");
-                    if ("voice".equals(v) || "beep".equals(v)) voiceMode = v;
+                    if ("voice".equals(v) || "female".equals(v) || "beep".equals(v)) voiceMode = v;
                 }
                 else if ("preview".equals(cmd)) preview(msg.optString("voice", voiceMode));
                 else if ("share".equals(cmd)) share();
@@ -204,21 +205,74 @@ public final class KameraGuard implements LocationListener {
         resetDrive();
         armed = msg.optBoolean("armed", false);
         running = true;
-        prefs(ctx).edit().putBoolean(K_ON, true).apply();
+        lastDriving = System.currentTimeMillis();
+        prefs(ctx).edit().putBoolean(K_ON, true).remove(K_PAUSED).apply();
         fencesDirty = true;
         refreshCams();
         startLocationIfAllowed();
     }
 
+    // ---------------------------------------------------------------- «وەستان» = pause until the next drive
+
+    private static final String K_PAUSED = "pausedAt";
+    /** A geofence event this soon after «وەستان» is still the same drive, so alerts stay off. */
+    private static final long PAUSE_MS = 30 * 60 * 1000L;
+    private double lastLat, lastLon; private boolean hasLast = false;
+
+    /** Alerts are on but paused with «وەستان» until the next drive. */
+    public static boolean isPaused(Context c) { return isEnabled(c) && prefs(c).getLong(K_PAUSED, 0) > 0; }
+
+    /** The page's "دەستپێکردنی خۆکار" setting (on unless the person switched it off). */
+    private boolean autoStartOn() {
+        try {
+            String st = prefs(ctx).getString(K_SETTINGS, null);
+            return st == null || new JSONObject(st).optBoolean("autoStart", true);
+        } catch (Exception e) { return true; }
+    }
+
+    /**
+     * With auto-start on, «وەستان» only pauses: people forget to switch TCK back on. GPS and the
+     * service stop now, the camera circles stay, and the area circle is moved to this spot, so on
+     * the next drive (30+ minutes later) a geofence switches the alerts back on by themselves.
+     * Needs "Allow all the time" (geofences); without it «وەستان» stops fully, as before.
+     */
     private void stop() {
+        if (autoStartOn() && isEnabled(ctx) && KameraFences.allowed(ctx)) { pause(); return; }
+        fullStop();
+    }
+
+    private void pause() {
         running = false;
-        prefs(ctx).edit().putBoolean(K_ON, false).apply();
+        prefs(ctx).edit().putLong(K_PAUSED, System.currentTimeMillis()).apply();
+        main.removeCallbacks(permissionRetry);
+        if (listening) { try { lm.removeUpdates(this); } catch (Exception ignored) { } listening = false; }
+        KameraService.stop(ctx);
+        resetDrive();
+        if (hasLast) updateFences(lastLat, lastLon);
+        try {
+            android.widget.Toast.makeText(ctx, "ئاگادارکردنەوە وەستا تا لێخوڕینی داهاتوو. کە دووبارە لێدەخوڕیت، خۆی دەست پێدەکاتەوە.",
+                    android.widget.Toast.LENGTH_LONG).show();
+        } catch (Exception ignored) { }
+    }
+
+    private void fullStop() {
+        running = false;
+        prefs(ctx).edit().putBoolean(K_ON, false).remove(K_PAUSED).apply();
         main.removeCallbacks(permissionRetry);
         if (listening) { try { lm.removeUpdates(this); } catch (Exception ignored) { } listening = false; }
         KameraService.stop(ctx);
         KameraFences.clear(ctx);     // Stop means no alerts at all, also not near a camera
         hasFence = false;
         resetDrive();
+    }
+
+    // ---------------------------------------------------------------- screen stays on while driving
+
+    private volatile long lastDriving = 0;
+
+    /** MainActivity keeps the screen on while this is true: alerts running, and the car moved in the last 5 minutes. */
+    boolean wantsScreenOn() {
+        return running && System.currentTimeMillis() - lastDriving < 5 * 60 * 1000L;
     }
 
     // ---------------------------------------------------------------- camera geofences (KameraFences)
@@ -269,6 +323,8 @@ public final class KameraGuard implements LocationListener {
     /** A geofence fired (KameraFenceReceiver): switch the alerts back on if Android had stopped them. */
     void wakeFromFence(boolean nearCamera) {
         if (running && listening) return;        // already watching the road
+        long pausedAt = prefs(ctx).getLong(K_PAUSED, 0);
+        if (pausedAt > 0 && System.currentTimeMillis() - pausedAt < PAUSE_MS) return;   // same drive as «وەستان»
         if (!KameraService.resume(ctx, nearCamera) && nearCamera) {
             BootReceiver.notifyResume(ctx, ctx.getString(R.string.kamera_fence_title), ctx.getString(R.string.kamera_fence_text));
         }
@@ -281,7 +337,7 @@ public final class KameraGuard implements LocationListener {
             v = s.optDouble("margin", Double.NaN); if (!Double.isNaN(v) && v >= 0) margin = v;
             if (s.has("sound")) soundOn = s.optBoolean("sound", true);
             String vm = s.optString("voice", "");
-            if ("voice".equals(vm) || "beep".equals(vm)) voiceMode = vm;
+            if ("voice".equals(vm) || "female".equals(vm) || "beep".equals(vm)) voiceMode = vm;
             if (s.has("vibrate")) vibrateOn = s.optBoolean("vibrate", true);
             prefs(ctx).edit().putString(K_SETTINGS, s.toString()).apply();
             fencesDirty = true;      // the alert distance sets the size of the camera circles
@@ -447,6 +503,7 @@ public final class KameraGuard implements LocationListener {
         if (loc.hasBearing() && k != null && k > 8) heading = (double) loc.getBearing();
         if (k != null) kmh = kmh * 0.3 + k * 0.7;
         if (kmh < 1) kmh = 0;
+        if (kmh >= 10) lastDriving = System.currentTimeMillis();
         if (!armed && kmh >= ARM_KMH) armed = true;
 
         if (zone != null) {
@@ -456,7 +513,7 @@ public final class KameraGuard implements LocationListener {
             if (zone.dist > 8000 || ts - zone.t0 > 15 * 60 * 1000L) zone = null;
         }
         processCams(lat, lon, ts);
-        if (acc < 100) maybeUpdateFences(lat, lon);
+        if (acc < 100) { lastLat = lat; lastLon = lon; hasLast = true; maybeUpdateFences(lat, lon); }
     }
 
     private void markGroup(Cam c, Rec rec) {
@@ -596,13 +653,15 @@ public final class KameraGuard implements LocationListener {
      *  there is a recording for it), otherwise the tone. Missing recordings fall back to the tone. */
     private int soundRes(String kind, Integer limit) {
         int tone = "urgent".equals(kind) ? R.raw.urgent : "avg".equals(kind) ? R.raw.avg : R.raw.warn;
-        if (!"voice".equals(voiceMode)) return tone;
+        // "voice" = man's voice (v_* files), "female" = woman's voice (f_* files), "beep" = tones
+        String p = "voice".equals(voiceMode) ? "v_" : "female".equals(voiceMode) ? "f_" : null;
+        if (p == null) return tone;
         String pkg = ctx.getPackageName();
         if ("warn".equals(kind) && limit != null) {
-            int id = ctx.getResources().getIdentifier("v_warn_" + limit, "raw", pkg);
+            int id = ctx.getResources().getIdentifier(p + "warn_" + limit, "raw", pkg);
             if (id != 0) return id;
         }
-        int id = ctx.getResources().getIdentifier("v_" + kind, "raw", pkg);
+        int id = ctx.getResources().getIdentifier(p + kind, "raw", pkg);
         return id != 0 ? id : tone;
     }
 

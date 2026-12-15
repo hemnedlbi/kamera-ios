@@ -34,6 +34,8 @@ public class BootReceiver extends BroadcastReceiver {
         // Android forgets geofences on a restart: watch the nearest cameras again, so alerts come
         // back by themselves near a camera even without the tap below (KameraFences)
         KameraGuard.get(c).restoreFences();
+        // paused with «وەستان»: the geofences switch alerts on by themselves on the next drive
+        if (KameraGuard.isPaused(c) && KameraFences.allowed(c)) return;
         notifyResume(c, c.getString(R.string.kamera_resume_title), c.getString(R.string.kamera_resume_text));
     }
 

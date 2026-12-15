@@ -36,7 +36,7 @@ class KameraBridgeViewController: CAPBridgeViewController {
         // (two-finger turning, open on my location) — www/kg-map.js; both shared with Android
         let info = Bundle.main.infoDictionary
         let ver = "\(info?["CFBundleShortVersionString"] as? String ?? "") (\(info?["CFBundleVersion"] as? String ?? ""))"
-        var app = "window.__kgApp={platform:'ios',version:'\(ver)'"
+        var app = "window.__kgApp={platform:'ios',version:'\(ver)',ios:\(ProcessInfo.processInfo.operatingSystemVersion.majorVersion)"
         if let c = KameraGuard.shared.lastKnown {     // the map opens where the phone is, not in Erbil
             app += String(format: ",last:[%.6f,%.6f]", c.latitude, c.longitude)
         }
@@ -60,6 +60,13 @@ class KameraBridgeViewController: CAPBridgeViewController {
         webView?.evaluateJavaScript("window.__kcRefresh && window.__kcRefresh();", completionHandler: nil)
     }
 
+    /// A short message at the bottom of the page (kg-ui.js).
+    func showToast(_ text: String) {
+        guard let data = try? JSONSerialization.data(withJSONObject: [text]),
+              let arr = String(data: data, encoding: .utf8) else { return }
+        webView?.evaluateJavaScript("window.__kgToast && window.__kgToast(\(arr)[0]);", completionHandler: nil)
+    }
+
     /// The app came back to the screen: move the map to the driver and follow again (kg-map.js).
     func focusMap(_ c: CLLocationCoordinate2D?) {
         let args = c.map { String(format: "%.6f,%.6f", $0.latitude, $0.longitude) } ?? ""
@@ -76,10 +83,24 @@ final class KameraMessageProxy: NSObject, WKScriptMessageHandler {
             case "start": KameraGuard.shared.start(body)
             case "stop": KameraGuard.shared.stop()
             case "settings": KameraGuard.shared.apply(body)
-            case "voice": if let v = body["voice"] as? String, v == "voice" || v == "beep" { KameraGuard.shared.setVoiceMode(v) }
+            case "voice": if let v = body["voice"] as? String, ["voice", "female", "beep"].contains(v) { KameraGuard.shared.setVoiceMode(v) }
             case "preview": KameraGuard.shared.preview(body["voice"] as? String)
             case "share": KameraApp.share()
             case "rate": KameraApp.rate()
+            case "shortcuts":   // the "open TCK when driving" guide (kg-ui.js)
+                // iOS 27: automations are part of a shortcut, so open a new shortcut;
+                // older iOS: open a new automation in the Automation tab
+                let major = ProcessInfo.processInfo.operatingSystemVersion.majorVersion
+                let link = major >= 27 ? "shortcuts://create-shortcut" : "shortcuts://create-automation"
+                if let url = URL(string: link) {
+                    UIApplication.shared.open(url) { ok in
+                        if !ok, let app = URL(string: "shortcuts://") { UIApplication.shared.open(app) }
+                    }
+                }
+            case "copy":        // copy button in the guide
+                if let t = body["text"] as? String { UIPasteboard.general.string = t }
+            case "hud":         // windshield HUD screen (kg-ui.js) opened or closed
+                KameraGuard.shared.setHud((body["on"] as? Bool) ?? false)
             default: break
             }
         }
@@ -170,6 +191,8 @@ final class KameraGuard: NSObject, CLLocationManagerDelegate, AVAudioPlayerDeleg
                                                name: UIApplication.didBecomeActiveNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(appDidEnterBackground),
                                                name: UIApplication.didEnterBackgroundNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(appWillResignActive),
+                                               name: UIApplication.willResignActiveNotification, object: nil)
         // whenever the phone gets internet (again), the camera lists are downloaded anew
         netMonitor.pathUpdateHandler = { [weak self] path in
             guard path.status == .satisfied else { return }
@@ -202,6 +225,7 @@ final class KameraGuard: NSObject, CLLocationManagerDelegate, AVAudioPlayerDeleg
         sleeping = false
         lastMoving = Date()
         UserDefaults.standard.set(true, forKey: Self.kEnabled)
+        UserDefaults.standard.removeObject(forKey: Self.kPausedAt)
         // .carPlay: the alert banners also show on the car screen
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .carPlay]) { _, _ in }
         refreshCams()
@@ -210,25 +234,74 @@ final class KameraGuard: NSObject, CLLocationManagerDelegate, AVAudioPlayerDeleg
         startLocationIfAllowed()
         startSignificantChanges()
         startIdleTimer()
+        lastDriving = Date()   // just pressed start (or opened the app): keep the screen on for now
+        updateScreenAwake()
         KameraLive.start()   // lock screen + Dynamic Island (only possible while the app is on screen)
         KameraCar.refreshEnabled()
     }
 
     func stop() {
+        // With auto-start on, «وەستان» only pauses until the next drive: people forget to switch
+        // TCK back on. It needs "Always", because only then can iOS wake TCK for the next drive.
+        if autoStartOn && isEnabled && lm.authorizationStatus == .authorizedAlways {
+            pause()
+            return
+        }
         running = false
         resumedInBackground = false
         sleeping = false
         UserDefaults.standard.set(false, forKey: Self.kEnabled)
+        UserDefaults.standard.removeObject(forKey: Self.kPausedAt)
         lm.stopUpdatingLocation()
         lm.stopMonitoringSignificantLocationChanges()
         stopWakeRegion()
         stopCamFences()
         stopIdleTimer()
+        updateScreenAwake()
         endBackgroundSession()
         KameraLive.end()
         resetDrive()
         startedFromCar = false
         KameraCar.refreshEnabled()
+    }
+
+    // MARK: «وەستان» = pause until the next drive
+
+    private static let kPausedAt = "kg.pausedAt"
+    /// A wake-up this soon after «وەستان» is still the same drive, so alerts stay off.
+    private static let pauseMin: TimeInterval = 30 * 60
+
+    private var pausedAt: Double { UserDefaults.standard.double(forKey: Self.kPausedAt) }
+    /// Alerts are on and not paused (the CarPlay screen shows this).
+    var isActive: Bool { isEnabled && pausedAt == 0 }
+
+    /// The page's "دەستپێکردنی خۆکار" setting (on unless the person switched it off).
+    private var autoStartOn: Bool {
+        guard let d = UserDefaults.standard.data(forKey: Self.kSettings),
+              let s = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return true }
+        return (s["autoStart"] as? Bool) ?? true
+    }
+
+    /// GPS and alerts stop now, but the camera circles, significant changes and a circle around
+    /// this spot keep watching: on the next drive (30+ minutes later) alerts switch themselves on.
+    private func pause() {
+        running = false
+        resumedInBackground = false
+        sleeping = false
+        startedFromCar = false
+        UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: Self.kPausedAt)
+        lm.stopUpdatingLocation()
+        stopIdleTimer()
+        updateScreenAwake()
+        endBackgroundSession()
+        KameraLive.end()
+        resetDrive()
+        startSignificantChanges()
+        startWakeRegion()
+        KameraCar.refreshEnabled()
+        if UIApplication.shared.applicationState == .active {
+            KameraBridgeViewController.current?.showToast("ئاگادارکردنەوە وەستا تا لێخوڕینی داهاتوو. کە دووبارە لێدەخوڕیت، خۆی دەست پێدەکاتەوە.")
+        }
     }
 
     func apply(_ msg: [String: Any]) {
@@ -251,6 +324,11 @@ final class KameraGuard: NSObject, CLLocationManagerDelegate, AVAudioPlayerDeleg
     /// (after the app was swiped away or the phone restarted). Alerts carry on without the page.
     func resumeIfEnabled() {
         guard UserDefaults.standard.bool(forKey: Self.kEnabled), !running else { return }
+        if pausedAt > 0 {
+            // paused with «وەستان»: wait for the next drive, not the rest of this one
+            guard Date().timeIntervalSince1970 - pausedAt >= Self.pauseMin else { return }
+            UserDefaults.standard.removeObject(forKey: Self.kPausedAt)
+        }
         var msg: [String: Any] = [:]
         if let d = UserDefaults.standard.data(forKey: Self.kSettings),
            let s = try? JSONSerialization.jsonObject(with: d) as? [String: Any] { msg["settings"] = s }
@@ -287,6 +365,7 @@ final class KameraGuard: NSObject, CLLocationManagerDelegate, AVAudioPlayerDeleg
     /// settings, exactly as after a background relaunch. Stop on the car screen switches it off again.
     func startFromCar() {
         UserDefaults.standard.set(true, forKey: Self.kEnabled)
+        UserDefaults.standard.removeObject(forKey: Self.kPausedAt)
         resumeIfEnabled()
         startedFromCar = running
         KameraCar.refreshEnabled()
@@ -298,6 +377,8 @@ final class KameraGuard: NSObject, CLLocationManagerDelegate, AVAudioPlayerDeleg
     @objc private func appDidBecomeActive() {
         // the map goes straight to where the phone is and follows it again
         KameraBridgeViewController.current?.focusMap(lastKnown)
+        updateScreenAwake()
+        applyHudBrightness()
         // GPS was asleep while parked and the person opened the app: wake it at once
         if running && sleeping { wake() }
         // started from the car: keep alerts running when the phone app is opened
@@ -322,9 +403,51 @@ final class KameraGuard: NSObject, CLLocationManagerDelegate, AVAudioPlayerDeleg
     /// keep the app running in the background.
     private var idleTimer: Timer?
 
+    // MARK: screen stays on while driving with TCK open
+
+    /// The page's web wake lock does not work inside the app on iPhone, so the screen locked while
+    /// driving. Keep it on while alerts run and TCK is on screen; after 5 minutes parked it may lock again.
+    private var lastDriving = Date.distantPast
+
+    private func updateScreenAwake() {
+        let active = UIApplication.shared.applicationState == .active
+        let keep = active && (hudOn || (running && Date().timeIntervalSince(lastDriving) < 5 * 60))
+        if UIApplication.shared.isIdleTimerDisabled != keep { UIApplication.shared.isIdleTimerDisabled = keep }
+    }
+
+    // MARK: HUD (kg-ui.js): full brightness and screen on while the windshield screen is open
+
+    private(set) var hudOn = false
+    private var brightnessBeforeHud: CGFloat?
+    private var hudScreen: UIScreen? { KameraBridgeViewController.current?.view.window?.windowScene?.screen }
+
+    func setHud(_ on: Bool) {
+        hudOn = on
+        applyHudBrightness()
+        updateScreenAwake()
+    }
+
+    /// Full brightness only while the HUD is open and TCK is on screen; the person's own
+    /// brightness comes back when the HUD closes or they leave the app.
+    private func applyHudBrightness() {
+        guard let screen = hudScreen else { return }
+        if hudOn && UIApplication.shared.applicationState == .active {
+            if brightnessBeforeHud == nil { brightnessBeforeHud = screen.brightness }
+            screen.brightness = 1.0
+        } else if let b = brightnessBeforeHud {
+            screen.brightness = b
+            brightnessBeforeHud = nil
+        }
+    }
+
+    @objc private func appWillResignActive() {
+        if let b = brightnessBeforeHud { hudScreen?.brightness = b; brightnessBeforeHud = nil }
+    }
+
     private func startIdleTimer() {
         idleTimer?.invalidate()
         idleTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
+            self?.updateScreenAwake()
             guard let self, self.running, !self.sleeping else { return }
             if UIApplication.shared.applicationState == .active { self.lastMoving = Date(); return }
             if let f = self.lastFix, Date().timeIntervalSince(f.timestamp) > 60 { self.kmh = 0 }
@@ -479,17 +602,28 @@ final class KameraGuard: NSObject, CLLocationManagerDelegate, AVAudioPlayerDeleg
     /// "Listen" button in the settings: plays a sample alert in the chosen mode (even if sound is off).
     func preview(_ v: String?) {
         let mode = v ?? voiceMode
-        let name = mode == "voice" ? (Self.soundURL("v_warn_60") != nil ? "v_warn_60" : "v_warn") : "warn"
+        let p = Self.voicePrefix(mode)
+        let name = p.isEmpty ? "warn" : (Self.soundURL(p + "warn_60") != nil ? p + "warn_60" : p + "warn")
         playSound(Self.soundURL(name) != nil ? name : "warn", force: true)
+    }
+
+    /// Voice modes: "voice" = man's voice (v_* files), "female" = woman's voice (f_* files), "beep" = tones.
+    private static func voicePrefix(_ mode: String) -> String {
+        switch mode {
+        case "voice": return "v_"
+        case "female": return "f_"
+        default: return ""
+        }
     }
 
     /// Name of the sound file for an alert: the Kurdish sentence when voice mode is on
     /// (with the speed limit spoken when there is a recording for it), otherwise the tone.
     private func soundName(_ kind: String, limit: Int? = nil) -> String {
-        guard voiceMode == "voice" else { return kind }
+        let p = Self.voicePrefix(voiceMode)
+        guard !p.isEmpty else { return kind }
         var candidates: [String] = []
-        if kind == "warn", let l = limit { candidates.append("v_warn_\(l)") }
-        candidates.append("v_" + kind)
+        if kind == "warn", let l = limit { candidates.append(p + "warn_\(l)") }
+        candidates.append(p + kind)
         for c in candidates where Self.soundURL(c) != nil { return c }
         return kind
     }
@@ -658,6 +792,8 @@ final class KameraGuard: NSObject, CLLocationManagerDelegate, AVAudioPlayerDeleg
     // MARK: position handling
 
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+        // paused with «وەستان» and a significant change arrived: is this the next drive?
+        if !running && UIApplication.shared.applicationState != .active { resumeIfEnabled() }
         guard running else { return }
         // long drives: fetch the newest camera lists every 6 hours (does nothing without internet)
         if Date().timeIntervalSince(lastNetRefresh) > 6 * 3600 { lastNetRefresh = Date(); refreshCams() }
@@ -708,6 +844,8 @@ final class KameraGuard: NSObject, CLLocationManagerDelegate, AVAudioPlayerDeleg
             else { kmh = kmh * 0.3 + kk * 0.7 }
         }
         if kmh < 1 { kmh = 0 }
+        if kmh >= 10 { lastDriving = Date() }
+        updateScreenAwake()
         if UIApplication.shared.applicationState == .active { KameraBridgeViewController.current?.showSpeed(kmh) }
         if !armed && kmh >= armAt { armed = true; announceArmed() }
 
@@ -870,7 +1008,8 @@ final class KameraGuard: NSObject, CLLocationManagerDelegate, AVAudioPlayerDeleg
         guard let lib = fm.urls(for: .libraryDirectory, in: .userDomainMask).first else { return }
         let dir = lib.appendingPathComponent("Sounds")
         try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
-        let voice = ["warn", "urgent", "avg"].map { "v_" + $0 } + [30, 40, 50, 60, 70, 80, 90, 100, 110, 120].map { "v_warn_\($0)" }
+        let lines = ["warn", "urgent", "avg"] + [30, 40, 50, 60, 70, 80, 90, 100, 110, 120].map { "warn_\($0)" }
+        let voice = ["v_", "f_"].flatMap { p in lines.map { p + $0 } }   // man's and woman's voice
         for n in ["warn", "urgent", "avg"] + voice {
             guard let src = Self.soundURL(n) else { continue }
             let dst = dir.appendingPathComponent(n + ".wav")
