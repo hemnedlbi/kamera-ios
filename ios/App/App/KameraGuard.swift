@@ -129,6 +129,9 @@ final class KameraGuard: NSObject, CLLocationManagerDelegate, AVAudioPlayerDeleg
     private static let wakeRegionId = "kg.parked"
     private static let wakeRadius: CLLocationDistance = 150
     private var lastFix: CLLocation?
+    /// Where the phone last stood still. Indoors GPS jumps around by tens of metres and that
+    /// looked like driving, so GPS never slept: only real GPS speed or 150 m away counts as moving.
+    private var restSpot: CLLocation?
     // voice alerts: "voice" = Kurdish spoken sentences, "beep" = the old tones.
     // Chosen in the page settings or in iPhone Settings → TCK (Settings.bundle, same key).
     private var voiceMode: String { UserDefaults.standard.string(forKey: Self.kVoice) ?? "voice" }
@@ -325,7 +328,7 @@ final class KameraGuard: NSObject, CLLocationManagerDelegate, AVAudioPlayerDeleg
             guard let self, self.running, !self.sleeping else { return }
             if UIApplication.shared.applicationState == .active { self.lastMoving = Date(); return }
             if let f = self.lastFix, Date().timeIntervalSince(f.timestamp) > 60 { self.kmh = 0 }
-            if self.kmh < 10 && Date().timeIntervalSince(self.lastMoving) > Self.idleSleep { self.sleepGPS() }
+            if Date().timeIntervalSince(self.lastMoving) > Self.idleSleep { self.sleepGPS() }
         }
     }
 
@@ -335,6 +338,8 @@ final class KameraGuard: NSObject, CLLocationManagerDelegate, AVAudioPlayerDeleg
         guard running, !sleeping else { return }
         sleeping = true
         lm.stopUpdatingLocation()
+        // the blue location pill belongs to this session: end it too, or the pill stays while parked
+        endBackgroundSession()
         startWakeRegion()
         startSignificantChanges()
         KameraLive.update(dist: nil, limit: nil, kmh: 0, over: false, zoneAvg: 0, zoneLimit: 0, armAt: Int(armAt))
@@ -344,8 +349,10 @@ final class KameraGuard: NSObject, CLLocationManagerDelegate, AVAudioPlayerDeleg
         guard running else { return }
         sleeping = false
         lastMoving = Date()
+        restSpot = nil
         stopWakeRegion()
         resetDrive()
+        beginBackgroundSession()
         startLocationIfAllowed()
     }
 
@@ -545,7 +552,7 @@ final class KameraGuard: NSObject, CLLocationManagerDelegate, AVAudioPlayerDeleg
     }
 
     private func resetDrive() {
-        prev = nil; heading = nil; kmh = 0; alerted.removeAll(); zone = nil; lastPassed = nil
+        prev = nil; heading = nil; kmh = 0; alerted.removeAll(); zone = nil; lastPassed = nil; restSpot = nil
     }
 
     private func startLocationIfAllowed() {
@@ -667,9 +674,22 @@ final class KameraGuard: NSObject, CLLocationManagerDelegate, AVAudioPlayerDeleg
         if let f = lastFix, Date().timeIntervalSince(f.timestamp) < 120 { maybeUpdateCamFences(f) }
         // smart GPS: while the app is not on screen, pause precise GPS when parked to save battery
         if !sleeping {
-            if kmh >= 10 || UIApplication.shared.applicationState == .active { lastMoving = Date() }
+            let moving = lastFix.map { isReallyMoving($0) } ?? false
+            if moving || UIApplication.shared.applicationState == .active { lastMoving = Date() }
             else if Date().timeIntervalSince(lastMoving) > Self.idleSleep { sleepGPS() }
         }
+    }
+
+    /// True only for real movement: an exact GPS speed of 10 km/h or more, or 150 m from where
+    /// the phone stood. Position jumps indoors (Wi-Fi / weak GPS) do not count.
+    private func isReallyMoving(_ loc: CLLocation) -> Bool {
+        if loc.speed >= 0 && loc.speedAccuracy >= 0 && loc.speedAccuracy < 1.5 && loc.speed * 3.6 >= 10 {
+            restSpot = loc
+            return true
+        }
+        guard let spot = restSpot else { restSpot = loc; return true }
+        if loc.distance(from: spot) > Self.wakeRadius { restSpot = loc; return true }
+        return false
     }
 
     private func onPosition(_ loc: CLLocation) {
