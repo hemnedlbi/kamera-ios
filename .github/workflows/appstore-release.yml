@@ -1,0 +1,41 @@
+name: Send TCK update to App Review
+
+# Run it by hand: GitHub → Actions → this workflow → "Run workflow".
+# Makes the App Store version, removes the credit line from the description,
+# writes "What's New" (appstore/whats_new.txt), attaches the TestFlight build
+# and, if "submit" is ticked, sends it to App Review.
+# Design & Development Hemn A.Muhammad
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "App Store version (e.g. 1.5)"
+        required: true
+      build:
+        description: "Build number from TestFlight (e.g. 24)"
+        required: true
+      submit:
+        description: "Send to App Review"
+        type: boolean
+        default: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare (and submit) the update
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          VERSION: ${{ inputs.version }}
+          BUILD: ${{ inputs.build }}
+          SUBMIT: ${{ inputs.submit }}
+        run: |
+          python3 -m pip install --quiet pyjwt cryptography
+          mkdir -p "$RUNNER_TEMP/keys"
+          printf '%s' "$ASC_KEY_P8" > "$RUNNER_TEMP/keys/key.p8"
+          AUTH_KEY_PATH="$RUNNER_TEMP/keys/key.p8" python3 appstore/release.py
+          rm -rf "$RUNNER_TEMP/keys"
